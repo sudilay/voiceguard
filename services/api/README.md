@@ -1,7 +1,8 @@
 # services/api – prediction service + web demo (S1)
 
 One FastAPI app that serves **every trained model version** (`models/v1`, `v2`, `v3`, `ablations/*`)
-and a Gradio web demo. All versions share one frozen `facebook/wav2vec2-base` encoder (layer 4) and
+through the API, and a Gradio web demo that shows the three main versions (v1, v2, v3; the list is
+`UI_MODELS` in `app/ui.py`). All versions share one frozen `facebook/wav2vec2-base` encoder (layer 4) and
 differ only in the small classifier head, so a clip is encoded once and any head scores it in ~1 ms.
 
 | Endpoint | What |
@@ -9,7 +10,7 @@ differ only in the small classifier head, so a clip is encoded once and any head
 | `GET /healthz` | liveness, default model, number of models loaded |
 | `GET /v1/models` | all versions with threshold, description, training data, acceptance result |
 | `POST /v1/predict?model=v2` | multipart field `file` (wav/flac/mp3/ogg/webm, ≤ 30 s). `model` is optional (default `v1`); `model=all` scores with every version |
-| `GET /ui` | web demo: upload or record, pick a version or "Compare all versions" |
+| `GET /ui` | web demo: upload or record, pick Classic (v1), Modern (v2) or Accent-aware (v3), or Compare all three |
 | `GET /docs` | Swagger UI (try the API in the browser) |
 
 Response of `/v1/predict` (single model):
