@@ -1,2 +1,7 @@
 [cache]
     type = "hardlink,copy"
+[core]
+    remote = minio
+['remote "minio"']
+    url = s3://voiceguard-dvc
+    endpointurl = http://localhost:9000
