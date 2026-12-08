@@ -1,0 +1,6 @@
+outs:
+- md5: ca5554672e3e753a838954555f0a13ae.dir
+  size: 1396720888
+  nfiles: 7
+  hash: md5
+  path: voiceguard_audio_k1

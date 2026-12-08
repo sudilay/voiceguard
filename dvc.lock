@@ -1,0 +1,33 @@
+schema: '2.0'
+stages:
+  build_and_validate_manifest:
+    cmd: python -m voiceguard.data_pipeline --k1-dir data/voiceguard_audio_k1 
+      --k2-dir data/voiceguard_embeddings_k2 --manifest-out 
+      data/processed/manifest.csv --report-out 
+      results/data_validation_report.json
+    deps:
+    - path: data/voiceguard_audio_k1/lib_manifest.csv
+      hash: md5
+      md5: b6f62789bb2bf0e1a20e01f39122f8b2
+      size: 2818739
+    - path: data/voiceguard_embeddings_k2/meta_asv.csv
+      hash: md5
+      md5: 819d6a8a1d0dca4ee79f2dd63101da52
+      size: 16047625
+    - path: data/voiceguard_embeddings_k2/meta_other.csv
+      hash: md5
+      md5: bbb7795342e7308927e4f566061b8252
+      size: 7528911
+    - path: src/voiceguard/data_pipeline.py
+      hash: md5
+      md5: 9c1d0b4186cc663f3737b87ea8829772
+      size: 7334
+    outs:
+    - path: data/processed/manifest.csv
+      hash: md5
+      md5: 629f130872f972e87a3d683ea5806ee9
+      size: 19964355
+    - path: results/data_validation_report.json
+      hash: md5
+      md5: df76953924cbc62c8612cb51aa4748ff
+      size: 6274
