@@ -1,0 +1,13 @@
+stages:
+  build_and_validate_manifest:
+    cmd: python -m voiceguard.data_pipeline --k1-dir data/voiceguard_audio_k1 --k2-dir data/voiceguard_embeddings_k2 --manifest-out data/processed/manifest.csv --report-out results/data_validation_report.json
+    deps:
+      - src/voiceguard/data_pipeline.py
+      - data/voiceguard_audio_k1/lib_manifest.csv
+      - data/voiceguard_embeddings_k2/meta_asv.csv
+      - data/voiceguard_embeddings_k2/meta_other.csv
+    outs:
+      - data/processed/manifest.csv
+    metrics:
+      - results/data_validation_report.json:
+          cache: false

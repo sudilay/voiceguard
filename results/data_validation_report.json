@@ -1,0 +1,301 @@
+{
+  "schema": {
+    "passed": true,
+    "columns": [
+      "utt_id",
+      "source",
+      "split",
+      "label",
+      "generator",
+      "voice",
+      "speaker",
+      "gender",
+      "native_language",
+      "duration_s",
+      "silence_ratio",
+      "rms_dbfs",
+      "rolloff99_hz",
+      "est_snr_db",
+      "duration_trimmed_s",
+      "preprocess_version"
+    ],
+    "preprocess_versions": [
+      "pp-1.0"
+    ],
+    "labels_valid": true
+  },
+  "counts": {
+    "k1_manifest_rows": 11157,
+    "k2_total_rows": 166535,
+    "k2_valid_rows": 166535,
+    "k2_failed_rows": 0
+  },
+  "speaker_disjoint": {
+    "all_passed": true,
+    "groups": {
+      "asvspoof2019": {
+        "splits_checked": [
+          "asv_train",
+          "asv_calib",
+          "asv_val",
+          "asv_eval"
+        ],
+        "passed": true,
+        "overlaps": {}
+      },
+      "itw": {
+        "splits_checked": [
+          "itw_stream",
+          "itw_test"
+        ],
+        "passed": true,
+        "overlaps": {}
+      },
+      "saa": {
+        "splits_checked": [
+          "saa_val",
+          "saa_test"
+        ],
+        "passed": true,
+        "overlaps": {}
+      },
+      "librispeech_clean_tts": {
+        "splits_checked": [
+          "lib_ref",
+          "lib_adapt",
+          "lib_calib",
+          "lib_val",
+          "lib_test"
+        ],
+        "passed": true,
+        "overlaps": {}
+      },
+      "librispeech_drift": {
+        "splits_checked": [
+          "drift_ref",
+          "drift_live"
+        ],
+        "passed": true,
+        "overlaps": {}
+      }
+    }
+  },
+  "splits": {
+    "asv_calib": {
+      "rows": 12422,
+      "speakers": 10,
+      "real": 1274,
+      "fake": 11148
+    },
+    "asv_eval": {
+      "rows": 71237,
+      "speakers": 67,
+      "real": 7355,
+      "fake": 63882
+    },
+    "asv_train": {
+      "rows": 25380,
+      "speakers": 20,
+      "real": 2580,
+      "fake": 22800
+    },
+    "asv_val": {
+      "rows": 12422,
+      "speakers": 10,
+      "real": 1274,
+      "fake": 11148
+    },
+    "drift_live": {
+      "rows": 2204,
+      "speakers": 32,
+      "real": 2204,
+      "fake": 0
+    },
+    "drift_ref": {
+      "rows": 2289,
+      "speakers": 34,
+      "real": 2289,
+      "fake": 0
+    },
+    "itw_stream": {
+      "rows": 13661,
+      "speakers": 27,
+      "real": 7453,
+      "fake": 6208
+    },
+    "itw_test": {
+      "rows": 18118,
+      "speakers": 27,
+      "real": 12510,
+      "fake": 5608
+    },
+    "lib_adapt": {
+      "rows": 1416,
+      "speakers": 20,
+      "real": 472,
+      "fake": 944
+    },
+    "lib_calib": {
+      "rows": 732,
+      "speakers": 10,
+      "real": 244,
+      "fake": 488
+    },
+    "lib_ref": {
+      "rows": 1413,
+      "speakers": 20,
+      "real": 471,
+      "fake": 942
+    },
+    "lib_test": {
+      "rows": 2380,
+      "speakers": 20,
+      "real": 476,
+      "fake": 1904
+    },
+    "lib_val": {
+      "rows": 723,
+      "speakers": 10,
+      "real": 241,
+      "fake": 482
+    },
+    "saa_test": {
+      "rows": 1052,
+      "speakers": 1052,
+      "real": 1052,
+      "fake": 0
+    },
+    "saa_val": {
+      "rows": 1086,
+      "speakers": 1086,
+      "real": 1086,
+      "fake": 0
+    }
+  },
+  "shortcut_auc_non_test": {
+    "asv_train": {
+      "n_rows": 25380,
+      "n_real": 2580,
+      "n_fake": 22800,
+      "features": {
+        "silence_ratio": {
+          "auc": 0.301,
+          "separability": 0.699
+        },
+        "rms_dbfs": {
+          "auc": 0.5436,
+          "separability": 0.5436
+        },
+        "duration_s": {
+          "auc": 0.4788,
+          "separability": 0.5212
+        },
+        "duration_trimmed_s": {
+          "auc": 0.5548,
+          "separability": 0.5548
+        },
+        "rolloff99_hz": {
+          "auc": 0.4544,
+          "separability": 0.5456
+        },
+        "est_snr_db": {
+          "auc": 0.5119,
+          "separability": 0.5119
+        }
+      }
+    },
+    "asv_calib": {
+      "n_rows": 12422,
+      "n_real": 1274,
+      "n_fake": 11148,
+      "features": {
+        "silence_ratio": {
+          "auc": 0.1999,
+          "separability": 0.8001
+        },
+        "rms_dbfs": {
+          "auc": 0.5721,
+          "separability": 0.5721
+        },
+        "duration_s": {
+          "auc": 0.4326,
+          "separability": 0.5674
+        },
+        "duration_trimmed_s": {
+          "auc": 0.6064,
+          "separability": 0.6064
+        },
+        "rolloff99_hz": {
+          "auc": 0.4714,
+          "separability": 0.5286
+        },
+        "est_snr_db": {
+          "auc": 0.4791,
+          "separability": 0.5209
+        }
+      }
+    },
+    "itw_stream": {
+      "n_rows": 13661,
+      "n_real": 7453,
+      "n_fake": 6208,
+      "features": {
+        "silence_ratio": {
+          "auc": 0.8255,
+          "separability": 0.8255
+        },
+        "rms_dbfs": {
+          "auc": 0.2745,
+          "separability": 0.7255
+        },
+        "duration_s": {
+          "auc": 0.6107,
+          "separability": 0.6107
+        },
+        "duration_trimmed_s": {
+          "auc": 0.5828,
+          "separability": 0.5828
+        },
+        "rolloff99_hz": {
+          "auc": 0.4564,
+          "separability": 0.5436
+        },
+        "est_snr_db": {
+          "auc": 0.8344,
+          "separability": 0.8344
+        }
+      }
+    },
+    "lib_adapt": {
+      "n_rows": 1416,
+      "n_real": 472,
+      "n_fake": 944,
+      "features": {
+        "silence_ratio": {
+          "auc": 0.6131,
+          "separability": 0.6131
+        },
+        "rms_dbfs": {
+          "auc": 0.6556,
+          "separability": 0.6556
+        },
+        "duration_s": {
+          "auc": 0.4348,
+          "separability": 0.5652
+        },
+        "duration_trimmed_s": {
+          "auc": 0.4015,
+          "separability": 0.5985
+        },
+        "rolloff99_hz": {
+          "auc": 0.6744,
+          "separability": 0.6744
+        },
+        "est_snr_db": {
+          "auc": 0.7231,
+          "separability": 0.7231
+        }
+      }
+    }
+  }
+}

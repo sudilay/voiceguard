@@ -1,6 +1,8 @@
 # data and model files are never committed (use Kaggle datasets / DVC remote)
 data/*
 !data/README.md
+!data/.gitignore
+!data/*.dvc
 *.wav
 *.flac
 *.mp3
@@ -39,3 +41,4 @@ experiments/interim/build/
 !models/**/model.joblib
 !results/interim/**/*.gz
 /mlops_proposal.pdf
+proposal_docs/

@@ -1,0 +1,6 @@
+outs:
+- md5: 39664f5bf9331d2db883857512dce649.dir
+  size: 1814443282
+  nfiles: 20
+  hash: md5
+  path: voiceguard_embeddings_k2
