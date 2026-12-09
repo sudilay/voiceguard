@@ -1,4 +1,5 @@
 services:
+  # Prediction service + web demo (services/api). Independent of MinIO/MLflow: it loads models from models/.
   api:
     build:
       context: .
@@ -10,3 +11,48 @@ services:
       DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # DEFAULT_MODEL=v2 docker compose up -> v2 is the default (rollback: set it back)
       UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}
     restart: unless-stopped
+
+  # S3-compatible storage: DVC remote (bucket voiceguard-dvc) and MLflow artifacts (bucket mlflow-artifacts)
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: voiceguard-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  # Experiment tracking + model registry (voiceguard-detector)
+  mlflow:
+    build:
+      context: ./infra/mlflow
+    container_name: voiceguard-mlflow
+    depends_on:
+      - minio
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_DEFAULT_REGION: us-east-1
+      # MLflow 3.x defaults (4 web workers + ~9 GenAI job processes) take ~2 GB RAM; we need neither
+      MLFLOW_WORKERS: 1
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      # MLflow 3.5+ rejects unknown Host headers; allow other containers (http://mlflow:5000) and the host machine
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost:*,127.0.0.1:*"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  minio_data:
+  mlflow_data:
