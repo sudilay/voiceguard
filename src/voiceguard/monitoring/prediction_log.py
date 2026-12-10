@@ -1,8 +1,13 @@
-"""Prediction log: one SQLite row per (request, model) answered by the prediction service.
+"""Prediction log: what the prediction service answered, in two SQLite tables.
 
-The service calls `log_prediction(response)` with the JSON it returns from /v1/predict; a
-`model=all` response gives one row per model, all with the same request_id. Monitoring (/metrics,
-drift signals, retraining) reads the rows back with `PredictionLog.read`.
+- `predictions`: one row per (request, model). A `model=all` response gives one row per model, all
+  with the same request_id.
+- `embeddings`: one row per request (request_id is the key): the encoder output, which all models
+  share. Kept apart so each clip counts once in the drift signals, however many models scored it.
+
+The service calls `log_prediction(response, embedding)` with the JSON it returns from /v1/predict.
+Monitoring (/metrics, drift signals, retraining) reads the rows back with `PredictionLog.read` and
+`PredictionLog.read_embeddings`, and joins the two tables on request_id when it needs both.
 
 No audio is stored. Logging is on only when PREDICTION_LOG_PATH is set, and a logging error never
 fails the request: it is reported as a log message and the prediction is returned as usual.
@@ -22,7 +27,7 @@ import numpy as np
 ENV_PATH = "PREDICTION_LOG_PATH"
 STAT_COLUMNS = ["duration_s", "silence_ratio", "rms_dbfs", "peak", "rolloff99_hz", "est_snr_db"]
 COLUMNS = ["request_id", "ts", "model_id", "model_version", "score", "p_spoof", "decision",
-           "threshold", "threshold_low", "latency_ms", "model_latency_ms", *STAT_COLUMNS, "embedding"]
+           "threshold", "threshold_low", "latency_ms", "model_latency_ms", *STAT_COLUMNS]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS predictions (
@@ -43,11 +48,18 @@ CREATE TABLE IF NOT EXISTS predictions (
     rms_dbfs         REAL,
     peak             REAL,
     rolloff99_hz     REAL,
-    est_snr_db       REAL,
-    embedding        BLOB            -- float32 encoder output; NULL until the service provides it
+    est_snr_db       REAL
 );
 CREATE INDEX IF NOT EXISTS predictions_ts ON predictions (ts);
 CREATE INDEX IF NOT EXISTS predictions_request_id ON predictions (request_id);
+
+-- No foreign key: a prediction may have no embedding (the hook was called without one).
+CREATE TABLE IF NOT EXISTS embeddings (
+    request_id TEXT PRIMARY KEY,     -- same value as predictions.request_id
+    ts         TEXT NOT NULL,        -- same value as the request's prediction rows
+    embedding  BLOB NOT NULL         -- float32 encoder output
+);
+CREATE INDEX IF NOT EXISTS embeddings_ts ON embeddings (ts);
 """
 
 _logger = logging.getLogger(__name__)
@@ -58,8 +70,9 @@ def _now() -> str:
 
 
 class PredictionLog:
-    """SQLite file with the `predictions` table. A new connection per call, so it is safe to use
-    from several threads or processes (WAL mode lets readers work while the service writes)."""
+    """SQLite file with the `predictions` and `embeddings` tables. A new connection per call, so it
+    is safe to use from several threads or processes (WAL mode lets readers work while the service
+    writes)."""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -78,45 +91,57 @@ class PredictionLog:
             con.close()
 
     def write(self, response: dict, embedding=None) -> int:
-        """Store one /v1/predict response; returns the number of rows written."""
+        """Store one /v1/predict response (and its embedding, if given) in one transaction;
+        returns the number of prediction rows written."""
         predictions = response.get("predictions") or [response]
         stats = response.get("audio_stats") or {}
         stats = {"duration_s": response.get("duration_s"), **stats}
-        emb = None if embedding is None else np.asarray(embedding, dtype=np.float32).tobytes()
-        ts = _now()
+        request_id, ts = response["request_id"], _now()
         rows = [
-            (response["request_id"], ts, p["model_id"], p["model_version"], p["score"], p["p_spoof"],
+            (request_id, ts, p["model_id"], p["model_version"], p["score"], p["p_spoof"],
              p["decision"], p["threshold"], p.get("threshold_low"),
              response.get("latency_ms"), response.get("model_latency_ms"),
-             *(stats.get(c) for c in STAT_COLUMNS), emb)
+             *(stats.get(c) for c in STAT_COLUMNS))
             for p in predictions
         ]
         sql = f"INSERT INTO predictions ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
         with self._connect() as con:
             con.executemany(sql, rows)
+            if embedding is not None:
+                con.execute("INSERT INTO embeddings (request_id, ts, embedding) VALUES (?, ?, ?)",
+                            (request_id, ts, np.asarray(embedding, dtype=np.float32).tobytes()))
         return len(rows)
 
     def read(self, since: str | None = None, model_id: str | None = None,
              last: int | None = None) -> list[dict]:
-        """Rows oldest first. `since`: only rows with ts after it (ISO string); `model_id`: one model;
-        `last`: only the most recent n rows. Embeddings come back as float32 arrays (or None)."""
+        """Prediction rows, oldest first. `since`: only rows with ts after it (ISO string);
+        `model_id`: one model; `last`: only the most recent n rows."""
         where, args = [], []
-        if since is not None:
-            where.append("ts > ?")
-            args.append(since)
         if model_id is not None:
             where.append("model_id = ?")
             args.append(model_id)
-        sql = "SELECT * FROM predictions" + (" WHERE " + " AND ".join(where) if where else "")
-        sql += " ORDER BY id DESC" + (" LIMIT ?" if last is not None else "")
+        return self._select("predictions", "id", where, args, since, last)
+
+    def read_embeddings(self, since: str | None = None, last: int | None = None) -> list[dict]:
+        """Embedding rows (request_id, ts, embedding as a float32 array), one per request, oldest
+        first. `since` and `last` work as in `read`."""
+        rows = self._select("embeddings", "rowid", [], [], since, last)
+        for r in rows:
+            r["embedding"] = np.frombuffer(r["embedding"], dtype=np.float32)
+        return rows
+
+    def _select(self, table: str, order: str, where: list, args: list,
+                since: str | None, last: int | None) -> list[dict]:
+        if since is not None:
+            where.append("ts > ?")
+            args.append(since)
+        sql = f"SELECT * FROM {table}" + (" WHERE " + " AND ".join(where) if where else "")
+        sql += f" ORDER BY {order} DESC" + (" LIMIT ?" if last is not None else "")
         if last is not None:
             args.append(last)
         with self._connect() as con:
             con.row_factory = sqlite3.Row
             rows = [dict(r) for r in con.execute(sql, args)]
-        for r in rows:
-            if r["embedding"] is not None:
-                r["embedding"] = np.frombuffer(r["embedding"], dtype=np.float32)
         return rows[::-1]
 
 

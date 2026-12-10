@@ -41,7 +41,8 @@ def test_single_model_response_is_one_row(tmp_path):
     assert row["request_id"] == "r1" and row["model_id"] == "v1" and row["decision"] == "real"
     assert row["score"] == -3.21 and row["threshold"] == 5.9 and row["latency_ms"] == 281.0
     assert {k: row[k] for k in STATS} == STATS
-    assert row["ts"].endswith("+00:00") and row["embedding"] is None
+    assert row["ts"].endswith("+00:00") and "embedding" not in row
+    assert log.read_embeddings() == []  # no embedding given -> no embedding row
 
 
 def test_model_all_gives_one_row_per_model_with_same_request_id(tmp_path):
@@ -66,13 +67,26 @@ def test_read_filters_by_model_time_and_last_n(tmp_path):
     assert all(r["ts"] > rows[0]["ts"] for r in log.read(since=rows[0]["ts"]))
 
 
-def test_embedding_round_trip(tmp_path):
+def test_embedding_is_stored_once_per_request(tmp_path):
     log = PredictionLog(tmp_path / "log.db")
     emb = np.random.default_rng(0).normal(size=768)
-    log.write(single_response(), embedding=emb)
-    [row] = log.read()
-    assert row["embedding"].dtype == np.float32
-    np.testing.assert_allclose(row["embedding"], emb.astype(np.float32))
+    assert log.write(all_response(), embedding=emb) == 2  # two models scored the clip...
+    [e] = log.read_embeddings()                           # ...but it has one embedding
+    assert e["request_id"] == "r2" and e["ts"] == log.read()[0]["ts"]
+    assert e["embedding"].dtype == np.float32 and e["embedding"].shape == (768,)
+    np.testing.assert_allclose(e["embedding"], emb.astype(np.float32))
+
+
+def test_read_embeddings_filters_by_time_and_last_n(tmp_path):
+    log = PredictionLog(tmp_path / "log.db")
+    for i in range(4):
+        log.write(single_response(f"r{i}"), embedding=np.full(768, i))
+    log.write(single_response("no_emb"))
+    rows = log.read_embeddings()
+    assert [r["request_id"] for r in rows] == ["r0", "r1", "r2", "r3"]
+    assert [r["request_id"] for r in log.read_embeddings(last=2)] == ["r2", "r3"]
+    assert all(r["ts"] > rows[0]["ts"] for r in log.read_embeddings(since=rows[0]["ts"]))
+    assert [r["embedding"][0] for r in rows] == [0, 1, 2, 3]
 
 
 def test_rows_survive_reopening(tmp_path):
