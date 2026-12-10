@@ -23,6 +23,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import RedirectResponse
+from voiceguard.monitoring import log_prediction
 
 from .detector import Analysis, Detector
 
@@ -101,6 +102,7 @@ def create_app(detector: Detector | None = None, with_ui: bool = True) -> FastAP
             "duration_s": round(a.duration_s, 2),
             "audio_stats": {k: round(v, 4) for k, v in a.stats.items()},
         })
+        log_prediction(out, embedding=a.extra.get("embedding"))  # monitoring; never raises
         return out
 
     if with_ui:

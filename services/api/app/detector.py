@@ -177,7 +177,8 @@ class Detector:
         preds = [self._predict_head(h, emb) for h in heads]
         t1 = time.perf_counter()
         return Analysis(predictions=preds, duration_s=duration, stats=stats,
-                        encoder_ms=(t_enc - t0) * 1000, latency_ms=(t1 - t0) * 1000)
+                        encoder_ms=(t_enc - t0) * 1000, latency_ms=(t1 - t0) * 1000,
+                        extra={"embedding": emb})  # for the prediction log (drift signals)
 
     def analyze_file(self, path: str, model_ids: list[str] | None = None) -> Analysis:
         try:

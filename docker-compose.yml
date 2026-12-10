@@ -10,6 +10,9 @@ services:
     environment:
       DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # DEFAULT_MODEL=v2 docker compose up -> v2 is the default (rollback: set it back)
       UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}
+      PREDICTION_LOG_PATH: /data/predictions.db   # prediction log (SQLite) read by monitoring
+    volumes:
+      - prediction_log:/data   # keeps the log when the container is recreated
     restart: unless-stopped
 
   # S3-compatible storage: DVC remote (bucket voiceguard-dvc) and MLflow artifacts (bucket mlflow-artifacts)
@@ -56,3 +59,4 @@ services:
 volumes:
   minio_data:
   mlflow_data:
+  prediction_log:
