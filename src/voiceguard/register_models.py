@@ -70,7 +70,7 @@ def _log_model_dir(run_name: str, model_dir: Path, role: str) -> str:
 
 def register_all(tracking_uri: str, models_root: Path) -> None:
     mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment(EXPERIMENT_NAME)
+    experiment = mlflow.set_experiment(EXPERIMENT_NAME)
     client = MlflowClient(tracking_uri=tracking_uri)
 
     # Ensure registered model exists
@@ -106,6 +106,14 @@ def register_all(tracking_uri: str, models_root: Path) -> None:
     for name, rel_dir in ABLATIONS_TO_LOG:
         model_dir = models_root / rel_dir
         if not model_dir.exists():
+            continue
+        existing_runs = client.search_runs(
+            [experiment.experiment_id],
+            filter_string=f"attributes.run_name = '{name}'",
+            max_results=1,
+        )
+        if existing_runs:
+            print(f"Already logged ablation run {name} (run_id={existing_runs[0].info.run_id})")
             continue
         run_id = _log_model_dir(run_name=name, model_dir=model_dir, role="ablation_study")
         print(f"Logged ablation run {name} (run_id={run_id})")
