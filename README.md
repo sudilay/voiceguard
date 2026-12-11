@@ -10,16 +10,13 @@ rollback).
 ## Start here
 | Document | What it is |
 |---|---|
-| [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md) | **Full project context in one file — give this to a new teammate or an AI assistant first** |
-| [`reports/`](reports) | Progress report and final report drafts (.tex + .pdf) and the figure script |
+| [`reports/`](reports) | Progress report (.tex + .pdf) and the figure script |
 | [`results/interim/README.md`](results/interim/README.md) | **Interim results (E1–E4b) — start here for the progress report** |
 | [`models/v1/`](models/v1) | `model_v1` for the prediction service (how to load it is in its README) |
 | [`models/README.md`](models/README.md) | All model versions (v1, Piper-only, Kokoro-only, v2 = both, v3 = both + accents) with data, thresholds and results |
-| [`docs/INTERIM_PLAN.md`](docs/INTERIM_PLAN.md) | Tasks, owners and experiment protocol for the progress report |
 | [`docs/architecture.md`](docs/architecture.md) | Components and the interfaces between them |
 | [`docs/team_brief.pdf`](docs/team_brief.pdf) | Architecture and feasibility summary |
 | [`docs/proposal/proposal_submitted.pdf`](docs/proposal/proposal_submitted.pdf) | Submitted proposal |
-| [`docs/Project_Guideline.pdf`](docs/Project_Guideline.pdf) | Course project guideline |
 
 ## Repository layout
 ```

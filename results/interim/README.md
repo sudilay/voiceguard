@@ -1,7 +1,7 @@
 # Interim results (progress report)
 
 All four Kaggle jobs finished on 8 December 2026 without errors. The protocol (splits, thresholds,
-acceptance rules) was fixed in [`docs/INTERIM_PLAN.md`](../../docs/INTERIM_PLAN.md) before the runs; test
+acceptance rules) was fixed before the runs; test
 splits were never used for any choice.
 
 | Job | What it did | Output here |

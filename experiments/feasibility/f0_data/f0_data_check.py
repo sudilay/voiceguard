@@ -1,4 +1,4 @@
-"""F0 - Veri kontrolü: sayılar, format, cinsiyet, kısayol istatistikleri."""
+"""F0 - Data check: counts, format, speaker sex, shortcut statistics."""
 import os, glob, json, subprocess, sys, tarfile, urllib.request, time
 from collections import Counter
 from multiprocessing import Pool

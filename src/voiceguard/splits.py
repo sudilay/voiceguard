@@ -47,7 +47,7 @@ def assign_by_speaker(speakers: pd.Series, parts: dict[str, float], strata: pd.S
     return spk.speaker.map(out)
 
 
-# ---- the concrete split plan (see docs/INTERIM_PLAN.md, section 3) -----------------------------
+# ---- the concrete split plan (fixed before the interim runs) ------------------------------------
 
 ASV_DEV_PARTS = {"asv_calib": 0.5, "asv_val": 0.5}                 # ASVspoof dev, by speaker
 ITW_PARTS = {"itw_stream": 0.5, "itw_test": 0.5}                   # In-the-Wild, by speaker
