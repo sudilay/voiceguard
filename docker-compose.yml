@@ -15,6 +15,26 @@ services:
       - prediction_log:/data   # keeps the log when the container is recreated
     restart: unless-stopped
 
+  # Drift job (monitoring/drift): every 30 s it reads the prediction log and writes drift windows and alarms
+  # to it (tables drift_windows, drift_alarms). Needs the drift reference in data/drift_reference, built with
+  #   python -m voiceguard.monitoring.reference --k2 data/voiceguard_embeddings_k2 \
+  #       --k4-report results/interim/k4/k4_report.json --out data/drift_reference
+  drift:
+    build:
+      context: .
+      dockerfile: monitoring/drift/Dockerfile
+    image: voiceguard-drift
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      DRIFT_REFERENCE_PATH: /reference
+      DRIFT_MODEL: ${DEFAULT_MODEL:-v1}   # monitor the model the API serves
+      DRIFT_INTERVAL_S: ${DRIFT_INTERVAL_S:-30}
+    volumes:
+      - prediction_log:/data
+      - ./data/drift_reference:/reference:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
   # S3-compatible storage: DVC remote (bucket voiceguard-dvc) and MLflow artifacts (bucket mlflow-artifacts)
   minio:
     image: cgr.dev/chainguard/minio:latest

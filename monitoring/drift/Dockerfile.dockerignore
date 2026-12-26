@@ -1,0 +1,8 @@
+# Build context for monitoring/drift/Dockerfile only (BuildKit reads <Dockerfile>.dockerignore):
+# send just what the image copies, never data/ (several GB of audio and embeddings).
+*
+!pyproject.toml
+!src/
+!models/
+!monitoring/drift/requirements.txt
+**/__pycache__

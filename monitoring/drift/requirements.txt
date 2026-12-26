@@ -1,0 +1,9 @@
+# Drift job image (monitoring/drift/Dockerfile). The same versions as the service image (voiceguard-api),
+# on which the drift job was checked against the interim drift experiment. scikit-learn must stay at the
+# version that pickled models/*/model.joblib (see models/*/config.json).
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.2
+scikit-learn==1.6.1
+joblib==1.6.0
+threadpoolctl==3.8.0
