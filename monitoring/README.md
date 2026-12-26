@@ -36,4 +36,23 @@ docker compose logs -f drift      # one line whenever new requests, windows or a
 
 Tests: `tests/test_drift_reference.py`, `tests/test_drift_job.py`.
 
-Planned: a `/metrics` endpoint, a Prometheus/Grafana dashboard and alerts on the drift tables.
+## Metrics
+
+Two Prometheus endpoints:
+
+| Endpoint | Code | What it tells |
+|---|---|---|
+| API `:8000/metrics` | `src/voiceguard/monitoring/api_metrics.py` | the running service: `/v1/predict` requests by model and status, latency, requests in progress, decisions per model |
+| exporter `:9105/metrics` | `src/voiceguard/monitoring/exporter.py` | the prediction log and the drift job: predictions per model and decision, recent fake share, the newest window's signals and thresholds, windows, alarms, requests waiting for the next window |
+
+The exporter (Compose service `exporter`, same image as `drift`) opens the log read-only at each scrape and
+computes no signal itself; a signal that cannot raise an alarm for the served model has no threshold series.
+
+```bash
+docker compose up -d exporter
+curl localhost:9105/metrics
+```
+
+Tests: `services/api/tests/test_api_metrics.py`, `tests/test_exporter.py`.
+
+Planned: a Prometheus/Grafana dashboard and alerts on the drift metrics.
