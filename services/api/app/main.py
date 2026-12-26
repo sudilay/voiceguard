@@ -7,6 +7,7 @@
                                    model=all scores the clip with every version
   GET  /ui                         Gradio demo (upload or record, pick a model or compare all)
   GET  /docs                       interactive API docs (Swagger)
+  GET  /metrics                    Prometheus metrics (voiceguard.monitoring.api_metrics)
 
 Run from the repo root:
   uvicorn app.main:app --app-dir services/api --port 8000
@@ -22,8 +23,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from voiceguard.monitoring import log_prediction
+from voiceguard.monitoring.api_metrics import ApiMetrics
 
 from .detector import Analysis, Detector
 
@@ -43,6 +45,13 @@ def create_app(detector: Detector | None = None, with_ui: bool = True) -> FastAP
                   description="Predicts whether a short English speech recording is real or AI-generated.")
     app.state.detector = det
     app.state.started = time.time()
+    metrics = app.state.metrics = ApiMetrics(det.default_model, det.heads)  # monitoring: GET /metrics
+    app.middleware("http")(metrics.middleware)
+
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus_metrics():
+        body, content_type = metrics.render()
+        return Response(body, media_type=content_type)
 
     @app.get("/", include_in_schema=False)
     def root():
@@ -103,6 +112,7 @@ def create_app(detector: Detector | None = None, with_ui: bool = True) -> FastAP
             "audio_stats": {k: round(v, 4) for k, v in a.stats.items()},
         })
         log_prediction(out, embedding=a.extra.get("embedding"))  # monitoring; never raises
+        metrics.observe_predictions(out)
         return out
 
     if with_ui:
