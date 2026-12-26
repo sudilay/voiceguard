@@ -55,4 +55,22 @@ curl localhost:9105/metrics
 
 Tests: `services/api/tests/test_api_metrics.py`, `tests/test_exporter.py`.
 
-Planned: a Prometheus/Grafana dashboard and alerts on the drift metrics.
+## Prometheus and Grafana
+
+Prometheus (`monitoring/prometheus/prometheus.yml`) scrapes both endpoints every 15 s and keeps 30 days.
+Grafana opens the VoiceGuard dashboard (`monitoring/grafana/dashboards/voiceguard.json`) with the
+Prometheus datasource already set up; both are provisioned from `monitoring/grafana/provisioning`, so
+changes go into those files, not the UI.
+
+```bash
+docker compose up -d api drift exporter prometheus grafana
+# http://localhost:3000  dashboard, no login needed to view (admin: admin / GRAFANA_ADMIN_PASSWORD)
+# http://localhost:9090  Prometheus (Status > Targets: api and exporter should be up)
+```
+
+The dashboard has three parts: the prediction API (status, requests, latency), the predictions of the
+served model (log counts, fake share), and drift for one window size (monitored model and reference,
+windows, requests waiting, which signals are over their threshold, alarms, and each signal with its
+threshold over time). Prometheus, Grafana and the exporter listen on this machine only (127.0.0.1).
+
+Planned: alerts on the drift metrics.

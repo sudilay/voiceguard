@@ -56,6 +56,46 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
+  # and keeps the series for 30 days. http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=30d"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Grafana: the VoiceGuard dashboard (monitoring/grafana/dashboards), provisioned with the Prometheus datasource.
+  # http://localhost:3000 opens it without login (read-only); admin login: admin / GRAFANA_ADMIN_PASSWORD.
+  grafana:
+    image: grafana/grafana:13.4.1
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/voiceguard.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"   # no plugin downloads at start; the dashboard uses built-in panels
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"   # this machine only: anonymous viewers are allowed
+    volumes:
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    mem_limit: 512m
+    restart: unless-stopped
+
   # S3-compatible storage: DVC remote (bucket voiceguard-dvc) and MLflow artifacts (bucket mlflow-artifacts)
   minio:
     image: cgr.dev/chainguard/minio:latest
@@ -101,3 +141,5 @@ volumes:
   minio_data:
   mlflow_data:
   prediction_log:
+  prometheus_data:
+  grafana_data:
