@@ -35,8 +35,11 @@ flowchart LR
 
     subgraph Mon["4. Monitoring & Retraining Loop"]
         LOG[("SQLite Prediction Log<br/>scores, stats, embeddings")]
-        DRIFT["Drift Signals & Alerts<br/>Review -> Retrain -> R1-R4 Gates"]
-        API1 --> LOG --> DRIFT -. "candidate model" .-> PROM
+        DRIFT["Drift Job + Metric Exporter :9105<br/>C2ST, Novelty, KS, Fake Shift, PSI"]
+        PROM_G["Prometheus :9090 + Alertmanager :9093<br/>+ Grafana :3000/d/voiceguard"]
+        LOOP["Review -> Retrain -> R1-R4 Gates<br/>-> Human Approve (promote)"]
+        API1 --> LOG --> DRIFT --> PROM_G --> LOOP -. "new model" .-> PROM
+        API1 -. "GET /metrics (dns_sd)" .-> PROM_G
     end
 
     subgraph CI["5. CI/CD (GitHub Actions)"]
@@ -51,7 +54,13 @@ flowchart LR
 | Service | Container / Image | Port | Role |
 |---|---|---|---|
 | `nginx` | `nginx:1.27-alpine` (`infra/nginx/nginx.conf`) | `8000 → 80` | Reverse proxy & round-robin load balancer across scaled `api` replicas (supports Gradio WebSockets & 25 MB uploads). |
-| `api` | `voiceguard-api` (`services/api/Dockerfile`) | `expose 8000` | FastAPI REST API (`/v1/predict`, `/v1/models`, `/v1/admin/reload`, `/healthz`) + Gradio web demo (`/ui`). Shares one frozen `wav2vec2-base` encoder across all loaded classifier heads. Scale with `--scale api=N`. |
+| `api` | `voiceguard-api` (`services/api/Dockerfile`) | `expose 8000` | FastAPI REST API (`/v1/predict`, `/v1/models`, `/v1/admin/reload`, `/healthz`, `/metrics`) + Gradio web demo (`/ui`). Shares one frozen `wav2vec2-base` encoder across all loaded classifier heads. Scale with `--scale api=N`. |
+| `drift` | `voiceguard-drift` (`monitoring/drift/Dockerfile`) | internal | Runs every 30 s on SQLite `predictions.db`, computes 200/400-request drift windows & alarms (`drift_windows`, `drift_alarms`), and prunes embeddings older than `EMBEDDING_RETENTION_DAYS`. |
+| `exporter` | `voiceguard-drift` (`voiceguard.monitoring.exporter`) | `127.0.0.1:9105` | Read-only Prometheus exporter for prediction log counts, drift signals/thresholds, reviews, approvals, and embedding retention metrics. |
+| `prometheus` | `prom/prometheus:v3.17.0` | `127.0.0.1:9090` | Scrapes all scaled `api` replicas (via `dns_sd_configs`), `exporter:9105`, and `alertmanager:9093`; evaluates `monitoring/prometheus/alerts.yml` (30 d retention). |
+| `alertmanager` | `prom/alertmanager:v0.35.1` | `127.0.0.1:9093` | Groups firing alerts (`ReviewNeeded`, `RetrainNeeded`, `DriftBlind`, `ServedModelNotApproved`, etc.) and manages silences. |
+| `grafana` | `grafana/grafana:13.4.1` | `127.0.0.1:3000` | Provisioned VoiceGuard dashboard (`/d/voiceguard`) showing alerts, API traffic/latency, drift signals, newest review, and approvals. |
+| `review` / `promote` | `voiceguard-drift` (on-demand profiles) | CLI (`docker compose run --rm`) | On-demand labeled check-set review (`review`) and human-approved promotion/rollback (`promote`) recorded in SQLite (`reviews`, `promotions`). |
 | `mlflow` | `voiceguard-mlflow` (`infra/mlflow/Dockerfile`) | `5000` | Experiment tracking + Model Registry (`voiceguard-detector`) with aliases `@champion`, `@candidate`, `@previous`, `@ablation`. |
 | `minio` | `cgr.dev/chainguard/minio:latest` | `9000` (S3), `9001` (UI) | S3-compatible object store backing both the DVC remote (`s3://voiceguard-dvc`) and MLflow artifacts (`s3://mlflow-artifacts`). |
 

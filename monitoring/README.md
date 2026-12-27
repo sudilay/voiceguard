@@ -302,10 +302,10 @@ Monitoring and retraining:
 
 After merging `main` (88d60fa):
 
-- **Several API replicas behind Nginx:** Prometheus scrapes `api:8000`, which Docker's DNS resolves to one
-  replica at a time, so the API metrics jump between replicas; it needs one target per replica (e.g.
-  `dns_sd_configs`). The replicas share the SQLite prediction log; a write waits up to 5 s for the lock
-  (`prediction_log.py`), not tested under load.
+- **Several API replicas behind Nginx:** `monitoring/prometheus/prometheus.yml` now uses `dns_sd_configs`
+  (`names: ["api"]`, `port: 8000`) so Prometheus scrapes every scaled `api` replica as its own target. The
+  replicas still share the SQLite prediction log; a write waits up to 5 s for the lock
+  (`prediction_log.py`), not tested under heavy multi-replica load.
 - **`MODEL_SOURCE=mlflow`:** the API serves the MLflow `@champion`, which wins over `DEFAULT_MODEL`
   (`services/api/app/detector.py`), but the drift job, the exporter, review and promote read `models/` and
   `DEFAULT_MODEL`. They may then monitor and approve a model that is not the one served, and there are two
@@ -313,7 +313,8 @@ After merging `main` (88d60fa):
 - **Canary (`CANARY_MODEL`):** part of the traffic is served by a model that promote never approved, and
   `ServedModelNotApproved` only looks at the default model. The drift job skips those requests, as it follows
   the default model only.
-- **`POST /v1/admin/reload`** changes the served model without a restart; the drift job and the exporter read
-  the model when they start, so restart them after a reload.
+- **`POST /v1/admin/reload`** changes the served model without a restart and refreshes
+  `voiceguard_api_info` on `/metrics`; the drift job and the exporter still read `DEFAULT_MODEL` when they
+  start, so restart them (`docker compose restart drift exporter`) if the default model changed.
 - **The API serves every model under `models/`** (`?model=`), approved or not, and port 8000 (now Nginx)
   listens on every interface.

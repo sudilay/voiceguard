@@ -67,3 +67,14 @@ def test_other_routes_are_not_counted(client):
     client.get("/v1/models")
     r = client.get("/metrics")
     assert "voiceguard_api_requests_total{" not in r.text
+
+
+def test_admin_reload_refreshes_api_info_metric(monkeypatch):
+    det = Detector(MODELS, encoder=StubEncoder())
+    c = TestClient(create_app(det, with_ui=False))
+    assert value(c, "voiceguard_api_info", default_model="v1") == 1.0
+    monkeypatch.setenv("DEFAULT_MODEL", "v2")
+    r = c.post("/v1/admin/reload")
+    assert r.status_code == 200
+    assert value(c, "voiceguard_api_info", default_model="v2") == 1.0
+    assert value(c, "voiceguard_api_info", default_model="v1") == 0.0

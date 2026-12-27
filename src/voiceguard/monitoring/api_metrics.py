@@ -41,9 +41,21 @@ class ApiMetrics:
                                  registry=r)
         self.predictions = Counter("voiceguard_api_predictions", "Decisions returned by POST /v1/predict, per model",
                                    ["model_id", "decision"], registry=r)
-        Gauge("voiceguard_api_info", "Prediction service; the label names the default model", ["default_model"],
-              registry=r).labels(default_model).set(1)
+        self.info = Gauge("voiceguard_api_info", "Prediction service; the label names the default model",
+                          ["default_model"], registry=r)
+        self.info.labels(default_model).set(1)
         ProcessCollector(registry=r)
+
+    def update_models(self, default_model: str, model_ids) -> None:
+        """Refresh known model ids and voiceguard_api_info after POST /v1/admin/reload."""
+        if default_model != self.default_model:
+            try:
+                self.info.remove(self.default_model)
+            except KeyError:
+                pass
+            self.default_model = default_model
+            self.info.labels(default_model).set(1)
+        self.known = set(model_ids) | {"all"}
 
     def model_label(self, requested: str | None) -> str:
         model = requested or self.default_model

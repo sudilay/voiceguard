@@ -23,17 +23,20 @@ This file tracks architectural trade-offs, scope boundaries, and defense points 
 
 ---
 
-## 2. Scope Boundary — Items Deferred to Furkan Şahin (Monitoring & Retraining)
+## 2. Integrated Monitoring & Retraining Loop (Merged in `main`, PR #4)
 
-To avoid overlapping with Furkan Şahin's ownership (`monitoring/`, `src/voiceguard/drift.py`, `src/voiceguard/monitoring/prediction_log.py`, retraining loop), the following course-aligned items were **intentionally skipped** in serving/infra work and noted here for integration:
+Furkan Şahin's monitoring and retraining loop (`monitoring/loop`, merged into `main`) is now integrated with the serving and infrastructure stack (see [`monitoring/README.md`](../monitoring/README.md)):
 
-- **Prometheus `/metrics` endpoint, Grafana dashboard & Alert Policies (W09):**
-  - Track operational metrics (latency p50/p95/p99, throughput, error rate) alongside ML-specific metrics (fake/real/uncertain rates, rolling C2ST/KS/PSI drift signals) and alert policies.
-- **Evaluating Shadow & Canary TiP logs (W10):**
-  - The serving layer (`services/api/app/main.py`) now supports `SHADOW_MODEL` and `CANARY_MODEL` / `CANARY_TRAFFIC_PCT` and automatically writes **both** champion and shadow predictions to Furkan's existing SQLite `predictions` table under the **same `request_id`** (no schema change needed).
-  - Furkan's monitoring scripts can directly join/group `predictions` by `request_id` to compare `@champion` vs. `@candidate` disagreement rates, score drift, and uncertain rates on live traffic.
-- **Automated / drift-triggered retraining workflow (W10 Stage 2/4 & W11 Orchestration):**
-  - Connecting drift alerts → human review sample → retraining → R1–R4 gates → MLflow `@candidate` registration belongs to the retraining loop.
+- **Prometheus `/metrics`, Exporter, Alertmanager & Grafana Dashboard (W09):**
+  - The API exposes `GET /metrics` (`voiceguard.monitoring.api_metrics`) and refreshes `voiceguard_api_info` on `POST /v1/admin/reload`.
+  - Prometheus (`monitoring/prometheus/prometheus.yml`) uses `dns_sd_configs` to scrape every scaled `api` replica (`--scale api=N`), `exporter:9105`, and `alertmanager:9093`, evaluating 8 alert rules (`ReviewNeeded`, `RetrainNeeded`, `DriftBlind`, `ServedModelNotApproved`, `ServiceDown`, `PredictionLogUnreadable`, `DriftJobStuck`, `PredictionsNotLogged`, unit-tested via `promtool`).
+  - Grafana serves a provisioned dashboard at `http://localhost:3000/d/voiceguard`.
+- **Guarded Retraining & Human Approval Loop (W10):**
+  - `drift` (200/400-request windows + hourly embedding retention) → `review` (labeled check set) → `retrain` (records DVC `data_version`) → `acceptance` (R1–R4 gates) → `drift_calibrate` → `promote` (human approval & rollback recorded in SQLite `promotions`).
+- **Known Integration Notes to Mention Honestly in the Final Report:**
+  - **Two promotion paths:** The default local stack uses `.env` `DEFAULT_MODEL` + SQLite `promotions` (`voiceguard.monitoring.promote`), while `MODEL_SOURCE=mlflow` uses MLflow Registry aliases (`voiceguard.model_registry`). Unifying both under one approval store is noted as future work.
+  - **Shadow & Canary TiP logs:** `services/api/app/main.py` logs both champion and shadow predictions under the same `request_id` in SQLite (no schema change). Offline comparison scripts can join on `request_id`; `drift` intentionally monitors only the default served model.
+  - **Drift reference renewal:** After retraining, renewing the drift reference remains a human decision; until then, recurring alarms on known shifts are silenced in Alertmanager.
 
 ---
 

@@ -17,6 +17,7 @@ and rollback). No raw user audio is ever stored.
 | [`docs/FINAL_REPORT_NOTES.md`](docs/FINAL_REPORT_NOTES.md) | Final report & Q&A notes (no-compression rationale, TiP/uncertain UX decisions, Furkan monitoring handoff) |
 | [`docs/architecture.md`](docs/architecture.md) | Component interfaces and design decisions |
 | [`services/api/README.md`](services/api/README.md) | Prediction API, Gradio web demo, Docker scaling, MLflow registry loading & load tests |
+| [`monitoring/README.md`](monitoring/README.md) | **Monitoring & retraining loop**: prediction log, drift job, Prometheus, Alertmanager, Grafana, review, retrain, R1–R4 acceptance & promote |
 | [`models/README.md`](models/README.md) | All model versions (`v1`, `v2`, `v3`, ablations) with DVC `data_version`, thresholds and results |
 | [`data/README.md`](data/README.md) | Datasets, DVC + MinIO S3 remote, and data-to-model traceability |
 | [`results/interim/README.md`](results/interim/README.md) | Interim experimental results (E1–E4b) |
@@ -48,14 +49,16 @@ pytest tests/ services/api/tests/
 ```
 
 ## Run the full stack with Docker Compose
-The stack starts **Nginx** (`:8000`, load balancer), **FastAPI + Gradio UI** (`api`, scalable replicas),
-**MLflow** (`:5000`, tracking & Model Registry), and **MinIO** (`:9000` S3 / `:9001` console):
+The stack starts **Nginx** (`:8000`, load balancer), **FastAPI + Gradio UI** (`api`, scalable replicas + `/metrics`),
+**Drift job** (`drift`) & **Metric exporter** (`:9105/metrics`), **Prometheus** (`:9090`), **Alertmanager** (`:9093`),
+**Grafana** (`:3000/d/voiceguard`), **MLflow** (`:5000`, tracking & Model Registry), and **MinIO** (`:9000` S3 / `:9001` console):
 
 ```bash
-# Single API replica (loads local models/ by default)
+# Single API replica (loads local models/ by default; set DEFAULT_MODEL in .env)
 docker compose up --build
 
-# Horizontal scaling (2 or 4 API replicas load-balanced by Nginx on :8000)
+# Horizontal scaling (2 or 4 API replicas load-balanced by Nginx on :8000;
+# Prometheus discovers all replicas automatically via dns_sd_configs)
 docker compose up --build --scale api=2
 docker compose up --build --scale api=4
 
@@ -64,7 +67,13 @@ MODEL_SOURCE=mlflow docker compose up --build
 ```
 
 Open http://localhost:8000 (Gradio web demo), http://localhost:8000/docs (Swagger API),
-http://localhost:5000 (MLflow UI), or http://localhost:9001 (MinIO console).
+http://localhost:3000/d/voiceguard (Grafana dashboard), http://localhost:9090 (Prometheus),
+http://localhost:9093 (Alertmanager), http://localhost:5000 (MLflow UI), or http://localhost:9001 (MinIO console).
+
+> **Note on promotion modes:** In the default integrated monitoring stack (`MODEL_SOURCE=local`), approvals are
+> recorded in the prediction log via `docker compose run --rm promote ...` and activated via `DEFAULT_MODEL` in `.env`
+> (see [`monitoring/README.md`](monitoring/README.md)). When using `MODEL_SOURCE=mlflow`, aliases (`@champion`,
+> `@candidate`, `@previous`) are managed via `voiceguard.model_registry` below.
 
 ## Model Registry: Register, Promote & Rollback
 ```bash

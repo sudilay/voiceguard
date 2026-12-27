@@ -114,7 +114,9 @@ def create_app(detector: Detector | None = None, with_ui: bool = True) -> FastAP
         expected = os.getenv("ADMIN_TOKEN", "")
         if expected and x_admin_token != expected:
             raise HTTPException(403, "invalid or missing admin token")
-        return {"status": "reloaded", **det.reload()}
+        res = det.reload()
+        metrics.update_models(det.default_model, det.heads)
+        return {"status": "reloaded", **res}
 
     @app.post("/v1/predict")
     async def predict(file: UploadFile = File(...),
