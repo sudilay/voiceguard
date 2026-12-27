@@ -4,6 +4,21 @@ The prediction log is implemented in `src/voiceguard/monitoring/prediction_log.p
 `docker-compose.yml`: every `/v1/predict` request is stored in SQLite with scores, decisions, latency,
 audio statistics and one embedding, without audio. The drift signals are in `src/voiceguard/drift.py`.
 
+The embeddings are deleted after a fixed period (`docs/architecture.md`): the drift job deletes those older
+than `EMBEDDING_RETENTION_DAYS` (default 30, set in `.env`) when it starts and then once an hour
+(`src/voiceguard/monitoring/retention.py`); the rest of each request's row stays. It keeps an old embedding
+it has not yet put in a window of every size for the served model (for example after the job was stopped),
+and the newest embedding of the log, because new rows take the highest row number plus one and the job finds
+new requests by that number. Embeddings of requests only another model scored (`?model=v2`) are never read by
+the job and go like the others. Deleted rows leave free space in the file that new rows reuse; the file only
+shrinks after a `VACUUM`. By hand, e.g. to see how many would go:
+
+```bash
+docker compose run --rm --entrypoint python drift -m voiceguard.monitoring.retention --dry-run
+```
+
+Tests: `tests/test_retention.py`.
+
 ## Drift job
 
 `src/voiceguard/monitoring/drift_job.py` runs as the Compose service `drift` (image built from
@@ -49,7 +64,7 @@ Two Prometheus endpoints:
 | Endpoint | Code | What it tells |
 |---|---|---|
 | API `:8000/metrics` | `src/voiceguard/monitoring/api_metrics.py` | the running service: `/v1/predict` requests by model and status, latency, requests in progress, decisions per model |
-| exporter `:9105/metrics` | `src/voiceguard/monitoring/exporter.py` | the prediction log, the drift job and the reviews: predictions per model and decision, recent fake share, the newest window's signals and thresholds, windows, alarms and the time of the newest one, requests waiting for the next window; reviews by decision and, for the newest review, EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a retraining |
+| exporter `:9105/metrics` | `src/voiceguard/monitoring/exporter.py` | the prediction log, the drift job and the reviews: predictions per model and decision, recent fake share, the newest window's signals and thresholds, windows, alarms and the time of the newest one, requests waiting for the next window; reviews by decision and, for the newest review, EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a retraining; embeddings kept, the oldest one's time and the retention period |
 
 The exporter (Compose service `exporter`, same image as `drift`) opens the log read-only at each scrape and
 computes no signal itself; a signal that cannot raise an alarm for the served model has no threshold series.
