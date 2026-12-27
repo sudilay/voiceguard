@@ -137,11 +137,11 @@ tests:
           - exp_labels: {severity: warning, reason: no-thresholds, job: exporter, instance: "exporter:9105", model_id: v2, calibrated_for_model: v1, signal: score_ks}
             exp_annotations:
               summary: "Drift signal score_ks cannot raise alarms for v2"
-              description: "The alarm threshold of score_ks is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model. The other signals still raise alarms."
+              description: "The alarm threshold of score_ks is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model (python -m voiceguard.monitoring.drift_calibrate, then docker compose restart drift exporter). The other signals still raise alarms."
           - exp_labels: {severity: warning, reason: no-thresholds, job: exporter, instance: "exporter:9105", model_id: v2, calibrated_for_model: v1, signal: pred_fake_shift}
             exp_annotations:
               summary: "Drift signal pred_fake_shift cannot raise alarms for v2"
-              description: "The alarm threshold of pred_fake_shift is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model. The other signals still raise alarms."
+              description: "The alarm threshold of pred_fake_shift is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model (python -m voiceguard.monitoring.drift_calibrate, then docker compose restart drift exporter). The other signals still raise alarms."
 
   # Thresholds present and the same model served and monitored: not blind.
   - interval: 1m

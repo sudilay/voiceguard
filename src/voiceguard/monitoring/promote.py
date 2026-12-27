@@ -1,4 +1,4 @@
-"""Retraining, step 4: a human approves the model the team serves next, or a rollback.
+"""Retraining, step 5: a human approves the model the team serves next, or a rollback.
 
 Running this command is the approval. It checks the model, records who approved it and why in the
 prediction log (table promotions) and prints what to do next. It does not change .env and serves nothing:
@@ -159,7 +159,7 @@ def record(log_path, kind: str, from_model: str, to_model: str, to_version: str,
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Approve the model to serve next (retraining, step 4), or a rollback. "
+    ap = argparse.ArgumentParser(description="Approve the model to serve next (retraining, step 5), or a rollback. "
                                              "It records the approval; serving it is DEFAULT_MODEL in .env.")
     ap.add_argument("--model", required=True, help="the model to serve, e.g. v4")
     ap.add_argument("--approved-by", required=True, help="who approves it")
