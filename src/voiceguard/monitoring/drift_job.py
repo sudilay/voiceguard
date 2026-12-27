@@ -8,7 +8,9 @@ windows in a row raises an alarm, written to `drift_alarms`; the counter then st
 the interim drift experiment (experiments/interim/k4_drift.py). Both tables are in the prediction
 log's SQLite file. An incomplete window waits for the next run.
 
-The job only measures and records: it never changes a model or starts retraining.
+The job only measures and records: it never changes a model or starts retraining. It also deletes
+the embeddings older than EMBEDDING_RETENTION_DAYS (default 30) when it starts and then once an hour,
+keeping those it has not put in a window yet (voiceguard.monitoring.retention).
 
 Which requests count: those scored by the monitored model (the served one, DEFAULT_MODEL), in the
 order they were logged. The logged score is used; nothing is scored again. A request scored only by
@@ -27,9 +29,9 @@ stream through the log gives the experiment's numbers.
 
 Run from the repository root:
   python -m voiceguard.monitoring.drift_job --log <predictions.db> --reference data/drift_reference \\
-      --models models [--model v1] [--interval 30 | --once]
+      --models models [--model v1] [--interval 30 | --once] [--embedding-retention-days 30]
 Env (used when the option is not given): PREDICTION_LOG_PATH, DRIFT_REFERENCE_PATH, MODELS_ROOT,
-DRIFT_MODEL (default: DEFAULT_MODEL, else v1), DRIFT_INTERVAL_S (default 30).
+DRIFT_MODEL (default: DEFAULT_MODEL, else v1), DRIFT_INTERVAL_S (default 30), EMBEDDING_RETENTION_DAYS.
 """
 from __future__ import annotations
 
@@ -51,10 +53,12 @@ from voiceguard.drift import SIGNALS, STAT_COLUMNS, ReferenceModel, alarm_events
 
 from .prediction_log import PredictionLog
 from .reference import Reference
+from .retention import delete_old_embeddings, retention_days
 
 SCORE_SIGNALS = {"score_ks", "pred_fake_shift"}
 CALIBRATION_KEY = "drift_calibration"   # config.json field written by voiceguard.monitoring.drift_calibrate
 DECISION_THRESHOLD = "policy_A_1pct_fpr_on_asv_calib"
+RETENTION_INTERVAL_S = 3600   # how often old embeddings are deleted
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS drift_windows (
@@ -264,7 +268,10 @@ def main(argv=None):
     ap.add_argument("--model", default=os.getenv("DRIFT_MODEL", os.getenv("DEFAULT_MODEL", "v1")))
     ap.add_argument("--interval", type=float, default=float(os.getenv("DRIFT_INTERVAL_S", "30")))
     ap.add_argument("--once", action="store_true", help="process what is there and exit")
+    ap.add_argument("--embedding-retention-days", type=float, default=None,
+                    help="delete embeddings older than this (default: EMBEDDING_RETENTION_DAYS, else 30)")
     args = ap.parse_args(argv)
+    days = retention_days(args.embedding_retention_days)
     if not args.log or not args.reference:
         ap.error("--log and --reference (or PREDICTION_LOG_PATH and DRIFT_REFERENCE_PATH) are required")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -273,7 +280,7 @@ def main(argv=None):
     warnings.filterwarnings("ignore", message="Unknown solver options: iprint")
     mon = load_monitor(args.reference, args.models, args.model)
     _logger.info("monitoring %s with reference %s, windows %s", mon.model_id, mon.reference_id, mon.windows)
-    last = None
+    last, last_deletion = None, None
     while True:
         try:
             summary = run_once(args.log, mon)
@@ -284,6 +291,12 @@ def main(argv=None):
             last = state
             for a in summary["new_alarms"]:
                 _logger.warning("ALARM %s", json.dumps(a))
+            # after the windows, so that the embeddings just put in one can go
+            if last_deletion is None or time.monotonic() - last_deletion >= RETENTION_INTERVAL_S:
+                n = delete_old_embeddings(args.log, mon.model_id, mon.reference_id, mon.windows, days)
+                if n:
+                    _logger.info("deleted %d embeddings older than %g days", n, days)
+                last_deletion = time.monotonic()
         except Exception:
             if args.once:
                 raise

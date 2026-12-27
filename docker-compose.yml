@@ -20,7 +20,8 @@ services:
     restart: unless-stopped
 
   # Drift job (monitoring/drift): every 30 s it reads the prediction log and writes drift windows and alarms
-  # to it (tables drift_windows, drift_alarms). Needs the drift reference in data/drift_reference, built with
+  # to it (tables drift_windows, drift_alarms); once an hour it deletes embeddings older than
+  # EMBEDDING_RETENTION_DAYS that it has already put in its windows. Needs the drift reference in data/drift_reference, built with
   #   python -m voiceguard.monitoring.reference --k2 data/voiceguard_embeddings_k2 \
   #       --k4-report results/interim/k4/k4_report.json --out data/drift_reference
   drift:
@@ -33,6 +34,7 @@ services:
       DRIFT_REFERENCE_PATH: /reference
       DRIFT_MODEL: ${DEFAULT_MODEL:-v1}   # monitor the model the API serves
       DRIFT_INTERVAL_S: ${DRIFT_INTERVAL_S:-30}
+      EMBEDDING_RETENTION_DAYS: ${EMBEDDING_RETENTION_DAYS:-30}   # older embeddings are deleted (hourly)
     volumes:
       - prediction_log:/data
       - ./data/drift_reference:/reference:ro
@@ -52,6 +54,7 @@ services:
       DRIFT_REFERENCE_PATH: /reference
       DRIFT_MODEL: ${DEFAULT_MODEL:-v1}
       EXPORTER_PORT: 9105
+      EMBEDDING_RETENTION_DAYS: ${EMBEDDING_RETENTION_DAYS:-30}   # published as voiceguard_embedding_retention_days
     ports:
       - "127.0.0.1:9105:9105"   # this machine only (Prometheus reaches it inside Compose)
     volumes:

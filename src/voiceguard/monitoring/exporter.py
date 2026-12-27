@@ -6,7 +6,8 @@ every scrape and publishes what only the log and the drift job (voiceguard.monit
 hold:
 
 - the log: predictions per model and decision, the time of the last one, and the share of "fake"
-  among each model's most recent predictions;
+  among each model's most recent predictions; how many embeddings it keeps, the oldest one's time and
+  the retention period (voiceguard.monitoring.retention);
 - the drift job, for the monitored model and reference: the newest window's five signals, their
   alarm thresholds and whether each was over its threshold, windows and alarms so far, when the job
   last wrote a window and raised an alarm, and how many requests wait for the next window;
@@ -46,6 +47,7 @@ from voiceguard.drift import SIGNALS
 from .drift_job import alarm_thresholds, own_calibration, requests_sql
 from .promote import FIRST_MODEL, KINDS
 from .reference import Reference
+from .retention import retention_days
 
 RECENT_N = 200   # predictions per model in the recent fake share (the smaller drift window)
 
@@ -67,6 +69,7 @@ class LogCollector:
         # the model the score-based thresholds were calibrated for; `own`: the model's own calibration
         self.calibrated_for = model_id if own is not None else reference_info["alarm"]["calibrated_for_model"]
         self.thresholds = alarm_thresholds(reference_info, model_id, own)
+        self.retention_days = retention_days()
         self.recent = recent
         self._error = None
         self._review_error = None
@@ -104,6 +107,7 @@ class LogCollector:
         try:
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             return (self._log_metrics(con if "predictions" in tables else None)
+                    + self._embedding_metrics(con if "embeddings" in tables else None)
                     + self._drift_metrics(con, "drift_windows" in tables, "drift_alarms" in tables,
                                           {"embeddings", "predictions"} <= tables)
                     + self._review_metrics(con if "reviews" in tables else None)
@@ -193,6 +197,22 @@ class LogCollector:
                 after = 0 if newest is None else newest[1]
                 pending.add_metric([size], con.execute(requests_sql("COUNT(*)"), (self.model_id, after)).fetchone()[0])
         return [signal, threshold, over, windows, alarms, last, pending, last_alarm]
+
+    def _embedding_metrics(self, con: sqlite3.Connection | None) -> list:
+        n = GaugeMetricFamily("voiceguard_log_embeddings", "Embeddings in the log (deleted after the retention period)")
+        oldest = GaugeMetricFamily("voiceguard_log_oldest_embedding_timestamp_seconds",
+                                   "Log time of the oldest embedding still kept (Unix seconds)")
+        days = GaugeMetricFamily("voiceguard_embedding_retention_days",
+                                 "Embeddings older than this are deleted by the drift job (EMBEDDING_RETENTION_DAYS)")
+        days.add_metric([], self.retention_days)
+        if con is None:
+            n.add_metric([], 0)
+            return [n, oldest, days]
+        count, first = con.execute("SELECT COUNT(*), MIN(ts) FROM embeddings").fetchone()
+        n.add_metric([], count)
+        if first is not None:
+            oldest.add_metric([], _seconds(first))
+        return [n, oldest, days]
 
     def _review_metrics(self, con: sqlite3.Connection | None) -> list:
         m = self.model_id
