@@ -93,6 +93,15 @@ sequenceDiagram
 
 ---
 
+## 4.1 Test in Production (TiP) & Uncertain Band UX
+
+- **Shadow Deployment (`SHADOW_MODEL=v2`):** When configured, default `POST /v1/predict` requests encode the audio **once** with the shared frozen `wav2vec2-base` encoder, return only the `@champion` prediction to the user (`routing: "champion"`), and silently log both champion and shadow predictions under the same `request_id` in SQLite (~1 ms extra cost instead of 2× inference).
+- **Canary Release (`CANARY_MODEL=v2`, `CANARY_TRAFFIC_PCT=10`):** Routes a configurable percentage of default traffic to the candidate model (`routing: "canary"`) for gradual live validation before full promotion.
+- **Uncertain Band (`UNCERTAIN_MARGIN > 0`):** Scores in `[threshold - margin, threshold)` return `decision: "uncertain"` with a user-facing caution `notice` in both the REST API and Gradio UI, without storing audio or routing to active learning.
+- **Transparency:** Model details, slice metrics, fairness findings, and limitations are documented in [`docs/MODEL_CARD.md`](MODEL_CARD.md) and linked from `GET /v1/models`.
+
+---
+
 ## 5. Privacy & Security Decisions
 
 - **Zero raw audio retention:** `POST /v1/predict` decodes uploaded clips from a temporary file and immediately deletes it (`os.unlink`) in a `finally` block. No user audio is ever persisted.

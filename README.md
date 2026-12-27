@@ -13,6 +13,8 @@ and rollback). No raw user audio is ever stored.
 | Document | What it is |
 |---|---|
 | [`docs/SYSTEM_ARCHITECTURE.md`](docs/SYSTEM_ARCHITECTURE.md) | **Full deployed system architecture**, Mermaid diagrams, traceability, promote/rollback flow, CI/CD |
+| [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md) | **Model Card** (`v1`, `v2`, `v3`): intended use, slice metrics, fairness (RQ4), privacy, and limitations |
+| [`docs/FINAL_REPORT_NOTES.md`](docs/FINAL_REPORT_NOTES.md) | Final report & Q&A notes (no-compression rationale, TiP/uncertain UX decisions, Furkan monitoring handoff) |
 | [`docs/architecture.md`](docs/architecture.md) | Component interfaces and design decisions |
 | [`services/api/README.md`](services/api/README.md) | Prediction API, Gradio web demo, Docker scaling, MLflow registry loading & load tests |
 | [`models/README.md`](models/README.md) | All model versions (`v1`, `v2`, `v3`, ablations) with DVC `data_version`, thresholds and results |

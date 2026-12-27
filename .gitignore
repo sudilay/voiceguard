@@ -42,3 +42,5 @@ experiments/interim/build/
 !results/interim/**/*.gz
 /mlops_proposal.pdf
 proposal_docs/
+presentations/
+

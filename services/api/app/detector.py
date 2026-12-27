@@ -66,6 +66,13 @@ class Prediction:
     decision: str         # "real" | "fake" | "uncertain"
     threshold: float
     threshold_low: float
+    notice: str | None = None
+
+
+UNCERTAIN_NOTICE = (
+    "Borderline score near the decision threshold; treat this result with caution "
+    "and verify independently."
+)
 
 
 @dataclass
@@ -203,11 +210,13 @@ class Detector:
 
     def _predict_head(self, head: ModelHead, emb: np.ndarray) -> Prediction:
         s = head.score(emb)
+        decision = self.decide(head, s)
         return Prediction(
             model_id=head.model_id, model_version=head.version, score=s,
             p_spoof=1 / (1 + math.exp(-max(min(s, 50.0), -50.0))),
-            decision=self.decide(head, s), threshold=head.threshold,
+            decision=decision, threshold=head.threshold,
             threshold_low=head.threshold - self.uncertain_margin,
+            notice=UNCERTAIN_NOTICE if decision == "uncertain" else None,
         )
 
     # -- scoring ---------------------------------------------------------------------------------

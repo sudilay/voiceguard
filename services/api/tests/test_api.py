@@ -130,3 +130,58 @@ def test_mlflow_fallback_to_local(monkeypatch):
     d = Detector(MODELS, encoder=StubEncoder(), model_source="mlflow", mlflow_tracking_uri="http://127.0.0.1:1")
     assert d.model_source == "local (mlflow fallback)"
     assert d.default_model == "v1"
+
+
+def test_shadow_deployment_logs_both_hides_shadow_from_caller(client, monkeypatch):
+    captured = []
+    monkeypatch.setenv("SHADOW_MODEL", "v2")
+    monkeypatch.setattr("app.main.log_prediction", lambda payload, embedding=None: captured.append(payload) or 0)
+
+    r = post(client, wav_bytes())
+    assert r.status_code == 200
+    j = r.json()
+    assert j["model_id"] == "v1"
+    assert j["routing"] == "champion"
+    assert "predictions" not in j
+
+    assert len(captured) == 1
+    logged_ids = [p["model_id"] for p in captured[0]["predictions"]]
+    assert logged_ids == ["v1", "v2"]
+    assert captured[0]["request_id"] == j["request_id"]
+
+    health = client.get("/healthz").json()
+    assert health["tip"]["shadow_model"] == "v2"
+
+
+def test_canary_routing_serves_canary_model(client, monkeypatch):
+    monkeypatch.setenv("CANARY_MODEL", "v2")
+    monkeypatch.setenv("CANARY_TRAFFIC_PCT", "100")
+
+    r = post(client, wav_bytes())
+    assert r.status_code == 200
+    j = r.json()
+    assert j["model_id"] == "v2"
+    assert j["routing"] == "canary"
+
+    models_resp = client.get("/v1/models").json()
+    assert models_resp["tip"]["canary_model"] == "v2"
+    assert models_resp["tip"]["canary_traffic_pct"] == 100.0
+    assert models_resp["model_card"] == "docs/MODEL_CARD.md"
+
+
+def test_uncertain_band_returns_notice_in_api_and_ui():
+    from app.ui import _single
+
+    d = Detector(MODELS, encoder=StubEncoder(), uncertain_margin=100.0)
+    # StubEncoder produces a score below v1's threshold (5.90); a large margin puts it in [threshold-100, threshold)
+    c = TestClient(create_app(d, with_ui=False))
+    r = post(c, wav_bytes())
+    assert r.status_code == 200
+    j = r.json()
+    assert j["decision"] == "uncertain"
+    assert "notice" in j and "Borderline score" in j["notice"]
+
+    a = d.analyze_array(np.full(16_000, 0.1, dtype=np.float32), ["v1"])
+    html_out = _single(a.predictions[0], a)
+    assert "vg-notice" in html_out
+    assert "Borderline score" in html_out

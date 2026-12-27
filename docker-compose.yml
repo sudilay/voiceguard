@@ -32,7 +32,10 @@ services:
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       AWS_DEFAULT_REGION: us-east-1
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-      UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}
+      UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}         # >0 enables borderline "uncertain" band + UX notice
+      SHADOW_MODEL: ${SHADOW_MODEL:-}                  # optional TiP shadow model (e.g. v2); logged, hidden from caller
+      CANARY_MODEL: ${CANARY_MODEL:-}                  # optional TiP canary model (e.g. v2)
+      CANARY_TRAFFIC_PCT: ${CANARY_TRAFFIC_PCT:-0}     # % of default traffic routed to CANARY_MODEL (0-100)
       TORCH_THREADS: ${TORCH_THREADS:-2}
       PREDICTION_LOG_PATH: /data/predictions.db   # prediction log (SQLite) read by monitoring
     volumes:
