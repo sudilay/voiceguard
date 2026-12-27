@@ -47,14 +47,21 @@ def _ok(meta: pd.DataFrame) -> np.ndarray:
     return meta["ok"].astype(str).str.lower().eq("true").values
 
 
+def known_fake_halves(meta_asv: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Rows of the ASVspoof 2019 fakes in asv_calib + asv_val, in two halves by _stable_rank(utt_id) as in
+    k4_drift.py: the first half for the reference, the second for the experiment's live traffic."""
+    known = np.where(meta_asv.split.isin(["asv_calib", "asv_val"]).values
+                     & meta_asv.label.eq(1).values & _ok(meta_asv))[0]
+    rank = _stable_rank(meta_asv.utt_id.values[known])
+    half = np.median(rank)
+    return known[rank <= half], known[rank > half]
+
+
 def select_reference(meta_asv: pd.DataFrame, meta_other: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """Row numbers of the reference recordings: (rows in meta_other, rows in meta_asv), in the
     order k4_drift.py draws them (real recordings first, then the known fakes)."""
     real = np.where(meta_other.split.eq("drift_ref").values & _ok(meta_other))[0]
-    known = np.where(meta_asv.split.isin(["asv_calib", "asv_val"]).values
-                     & meta_asv.label.eq(1).values & _ok(meta_asv))[0]
-    rank = _stable_rank(meta_asv.utt_id.values[known])
-    known_ref = known[rank <= np.median(rank)]
+    known_ref, _ = known_fake_halves(meta_asv)
     n_kf = int(REF_N * KNOWN_FAKE)
     rng = np.random.default_rng(REF_SEED)
     rows_other = rng.choice(real, REF_N - n_kf, replace=False)

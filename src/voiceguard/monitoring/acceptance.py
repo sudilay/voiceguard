@@ -34,7 +34,7 @@ from voiceguard.metrics import eer, rates_at_threshold
 from voiceguard.preprocess import PREPROCESS_VERSION
 
 from .reference import _ok
-from .retrain import LAYER, THRESHOLD_B, model_dir, read_k2
+from .retrain import LAYER, THRESHOLD_B, model_dir, read_k2, set_config_field
 
 R1_MIN_GAIN = 10.0        # points more of the tool's fakes caught
 R2_MAX_EER_LOSS = 1.0     # EER points
@@ -133,13 +133,7 @@ def check(k2_dir: str | Path, models_root: str | Path, candidate: str, champion:
 
 def write_acceptance(models_root: str | Path, candidate: str, acceptance: dict) -> Path:
     """Replaces "acceptance" in the candidate's config.json (written to a temporary file, then renamed)."""
-    path = model_dir(models_root, candidate) / "config.json"
-    cfg = json.loads(path.read_text())
-    cfg["acceptance"] = acceptance
-    tmp = path.with_name("config.json.part")
-    tmp.write_text(json.dumps(cfg, indent=1))
-    tmp.replace(path)
-    return path
+    return set_config_field(models_root, candidate, "acceptance", acceptance)
 
 
 def main(argv=None):

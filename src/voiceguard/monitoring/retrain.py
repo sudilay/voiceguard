@@ -187,6 +187,17 @@ def model_dir(models_root: str | Path, model_id: str) -> Path:
     return Path(models_root) / p
 
 
+def set_config_field(models_root: str | Path, model_id: str, key: str, value) -> Path:
+    """Replaces one field of the model's config.json (written to a temporary file, then renamed)."""
+    path = model_dir(models_root, model_id) / "config.json"
+    cfg = json.loads(path.read_text())
+    cfg[key] = value
+    tmp = path.with_name("config.json.part")
+    tmp.write_text(json.dumps(cfg, indent=1))
+    tmp.replace(path)
+    return path
+
+
 def save_candidate(clf, config: dict, models_root: str | Path, model_id: str) -> Path:
     """Writes model.joblib, then config.json (the API loads a folder only when both are there).
     Raises FileExistsError if the folder exists."""
