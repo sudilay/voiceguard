@@ -82,12 +82,23 @@ python -m voiceguard.model_registry rollback --reason "live FPR regression"
 curl -X POST http://localhost:8000/v1/admin/reload
 ```
 
-## Load Testing
+## Load Testing & Container Benchmarks
 ```bash
-python services/api/scripts/load_test.py --url http://localhost:8000 -n 50 -c 1 --replicas 1 --out results/load_test_r1.json
-python services/api/scripts/load_test.py --url http://localhost:8000 -n 200 -c 4 --replicas 2 --out results/load_test_r2.json
-python services/api/scripts/load_test.py --url http://localhost:8000 -n 200 -c 4 --replicas 4 --out results/load_test_r4.json
+python services/api/scripts/load_test.py --url http://localhost:8000 -n 50 -c 1 --replicas 1 --out results/load_test_r1_c1.json
+python services/api/scripts/load_test.py --url http://localhost:8000 -n 80 -c 4 --replicas 2 --out results/load_test_r2_c4.json
+python services/api/scripts/load_test.py --url http://localhost:8000 -n 80 -c 4 --replicas 4 --out results/load_test_r4_c4.json
 ```
+
+Measured on Docker Desktop (CPU, 4 s audio clips, `TORCH_THREADS=2`, `MODEL_SOURCE=mlflow`, Nginx load balancer; raw outputs in [`results/docker_benchmark_summary.json`](results/docker_benchmark_summary.json)):
+
+- **Docker image sizes:** `voiceguard-api` **4.76 GB** (includes CPU PyTorch + baked `wav2vec2-base` weights), `voiceguard-mlflow` **1.37 GB**, `minio` **236 MB**, `nginx:1.27-alpine` **73.6 MB**.
+
+| Replicas | Requests | Concurrency | End-to-End Median (ms) | End-to-End p95 (ms) | Model Median (ms) | Throughput (req/s) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 50 | 1 | 396.2 | 469.9 | 372.2 | 2.47 |
+| 1 | 80 | 4 | 1552.7 | 1755.2 | 356.6 | 2.56 |
+| 2 | 80 | 4 | 923.1 | 1641.8 | 431.8 | 4.01 |
+| 4 | 80 | 4 | 783.3 | 1713.2 | 591.2 | 4.19 |
 
 ## CI/CD
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push and pull request to `main`:
