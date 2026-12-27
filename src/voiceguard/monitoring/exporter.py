@@ -9,7 +9,10 @@ hold:
   among each model's most recent predictions;
 - the drift job, for the monitored model and reference: the newest window's five signals, their
   alarm thresholds and whether each was over its threshold, windows and alarms so far, when the job
-  last wrote a window, and how many requests wait for the next window.
+  last wrote a window, and how many requests wait for the next window;
+- the reviews (voiceguard.monitoring.review) of the monitored model: how many, and for the newest one
+  its EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a
+  retraining. A review row that cannot be read is logged and left out; the other metrics stay.
 
 It only reads (the file is opened read-only) and computes no signal itself: the values are the
 job's rows. A signal that cannot raise an alarm for the monitored model has no threshold series.
@@ -23,6 +26,7 @@ DRIFT_MODEL (default: DEFAULT_MODEL, else v1), EXPORTER_PORT (default 9105).
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sqlite3
@@ -59,6 +63,7 @@ class LogCollector:
         self.thresholds = alarm_thresholds(reference_info, model_id)
         self.recent = recent
         self._error = None
+        self._review_error = None
 
     @classmethod
     def from_reference(cls, log_path, reference_path, model_id: str, **kw) -> "LogCollector":
@@ -92,7 +97,8 @@ class LogCollector:
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             return (self._log_metrics(con if "predictions" in tables else None)
                     + self._drift_metrics(con, "drift_windows" in tables, "drift_alarms" in tables,
-                                          {"embeddings", "predictions"} <= tables))
+                                          {"embeddings", "predictions"} <= tables)
+                    + self._review_metrics(con if "reviews" in tables else None))
         finally:
             con.close()
 
@@ -170,6 +176,62 @@ class LogCollector:
                 after = 0 if newest is None else newest[1]
                 pending.add_metric([size], con.execute(requests_sql("COUNT(*)"), (self.model_id, after)).fetchone()[0])
         return [signal, threshold, over, windows, alarms, last, pending]
+
+    def _review_metrics(self, con: sqlite3.Connection | None) -> list:
+        m = self.model_id
+        total = CounterMetricFamily("voiceguard_reviews", "Reviews of the monitored model, by decision",
+                                    labels=["model_id", "decision"])
+        info = GaugeMetricFamily("voiceguard_review_info", "Newest review of the monitored model",
+                                 labels=["model_id", "checkset_id", "trigger", "tools"])
+        when = GaugeMetricFamily("voiceguard_review_last_timestamp_seconds", "When the newest review ran (Unix seconds)",
+                                 labels=["model_id"])
+        retrain = GaugeMetricFamily("voiceguard_review_retrain_needed",
+                                    "1 if the newest review found a gap (it asks for a retraining)", labels=["model_id"])
+        eer = GaugeMetricFamily("voiceguard_review_eer_percent", "EER per tool in the newest review",
+                                labels=["model_id", "tool"])
+        caught = GaugeMetricFamily("voiceguard_review_caught_percent",
+                                   "Share of the tool's fakes caught at the model's current threshold (information)",
+                                   labels=["model_id", "tool"])
+        false_alarms = GaugeMetricFamily("voiceguard_review_false_alarms_percent",
+                                         "Share of the tool's real recordings flagged at the model's current threshold "
+                                         "(information)", labels=["model_id", "tool"])
+        gap = GaugeMetricFamily("voiceguard_review_gap",
+                                "1 if the tool is a gap in the newest review (TTS tools; the old-type fakes are the "
+                                "baseline, never a gap)", labels=["model_id", "tool"])
+        counts = {"retrain": 0, "none": 0}
+        newest = None
+        if con is not None:
+            counts |= dict(con.execute("SELECT decision, COUNT(*) FROM reviews WHERE model_id = ? GROUP BY decision",
+                                       (m,)).fetchall())
+            newest = con.execute("SELECT id, reviewed_at, checkset_id, trigger, tools, decision, gap_tools, result "
+                                 "FROM reviews WHERE model_id = ? ORDER BY id DESC LIMIT 1", (m,)).fetchone()
+        for d, c in counts.items():
+            total.add_metric([m, d], c)
+        if newest is None:
+            return [total]
+        rid, reviewed_at, checkset_id, trigger, tools, decision, gap_tools, result = newest
+        try:   # a row this code cannot read must not take the log and drift metrics down with it
+            reviewed = _seconds(reviewed_at)
+            per_tool = {t: (float(r["eer"]), float(r["caught"]), float(r["false_alarms"]))
+                        for t, r in json.loads(result)["tools"].items()}
+            old = tools.split(",")[0]           # tools: the old-type fakes first
+            gaps = set(filter(None, gap_tools.split(",")))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            if (rid, str(e)) != self._review_error:
+                _logger.warning("cannot read review %s: %r; its metrics are left out", rid, e)
+            self._review_error = (rid, str(e))
+            return [total]
+        self._review_error = None
+        info.add_metric([m, checkset_id, trigger, tools], 1)
+        when.add_metric([m], reviewed)
+        retrain.add_metric([m], int(decision == "retrain"))
+        for tool, (e, c, f) in per_tool.items():
+            eer.add_metric([m, tool], e)
+            caught.add_metric([m, tool], c)
+            false_alarms.add_metric([m, tool], f)
+            if tool != old:
+                gap.add_metric([m, tool], int(tool in gaps))
+        return [total, info, when, retrain, eer, caught, false_alarms, gap]
 
 
 def main(argv=None):

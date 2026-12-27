@@ -117,3 +117,62 @@ def test_reads_without_writing(tmp_path):
     text = generate_latest(scrape(db, ref)).decode()
     assert "voiceguard_log_predictions_total" in text and "voiceguard_drift_pending_requests" in text
     assert db.read_bytes() == before
+
+
+def _review_result(gap_tools, eers):
+    return {"tools": {t: {"n_fake": 10, "n_real": 10, "eer": e, "caught": 100 - e, "false_alarms": 1.0}
+                      for t, e in eers.items()},
+            "gap_points": 10.0, "threshold": 0.0, "gap_tools": gap_tools,
+            "decision": "retrain" if gap_tools else "none"}
+
+
+def test_newest_review_of_the_monitored_model(tmp_path):
+    from voiceguard.monitoring.review import record
+
+    ref, db = make_reference(tmp_path / "ref"), tmp_path / "log.db"
+    Traffic(db).write(3)
+    r = scrape(db, ref)
+    assert value(r, "voiceguard_reviews_total", model_id="v1", decision="retrain") == 0
+    assert value(r, "voiceguard_review_retrain_needed", model_id="v1") is None          # no review yet
+    record(db, "v1", "v1", "cs1", "drift-alarm", _review_result(["piper"], {"asvspoof2019": 1.5, "piper": 40.0}))
+    record(db, "v2", "v2", "cs1", "manual", _review_result([], {"asvspoof2019": 1.6, "piper": 4.0}))   # other model
+    record(db, "v1", "v1", "cs1", "new-tool",
+           _review_result(["kokoro"], {"asvspoof2019": 1.5, "piper": 3.0, "kokoro": 50.0}))
+    r = scrape(db, ref)
+    v1 = {"model_id": "v1"}
+    assert value(r, "voiceguard_reviews_total", **v1, decision="retrain") == 2
+    assert value(r, "voiceguard_reviews_total", **v1, decision="none") == 0
+    assert value(r, "voiceguard_review_retrain_needed", **v1) == 1
+    assert value(r, "voiceguard_review_info", model_id="v1", checkset_id="cs1", trigger="new-tool",
+                 tools="asvspoof2019,piper,kokoro") == 1
+    assert value(r, "voiceguard_review_eer_percent", **v1, tool="kokoro") == 50.0
+    assert value(r, "voiceguard_review_eer_percent", **v1, tool="piper") == 3.0          # newest review, not the first
+    assert value(r, "voiceguard_review_caught_percent", **v1, tool="piper") == 97.0
+    assert value(r, "voiceguard_review_false_alarms_percent", **v1, tool="piper") == 1.0
+    # the old-type fakes are the baseline: never a gap, so no gap series
+    assert [value(r, "voiceguard_review_gap", **v1, tool=t) for t in ("asvspoof2019", "piper", "kokoro")] == [None, 0, 1]
+    assert value(r, "voiceguard_review_last_timestamp_seconds", **v1) > 0
+    r2 = scrape(db, ref, "v2")
+    assert value(r2, "voiceguard_review_retrain_needed", model_id="v2") == 0
+    assert value(r2, "voiceguard_reviews_total", model_id="v2", decision="none") == 1
+    assert value(r2, "voiceguard_reviews_total", model_id="v1", decision="retrain") is None
+
+
+def test_a_review_row_that_cannot_be_read_leaves_the_other_metrics(tmp_path):
+    import sqlite3
+
+    from voiceguard.monitoring.review import record
+
+    ref, db = make_reference(tmp_path / "ref"), tmp_path / "log.db"
+    Traffic(db).write(3)
+    record(db, "v1", "v1", "cs1", "manual", _review_result(["piper"], {"asvspoof2019": 1.5, "piper": 40.0}))
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("UPDATE reviews SET result = '{broken'")
+    con.close()
+    r = scrape(db, ref)
+    assert value(r, "voiceguard_log_up") == 1
+    assert sum(value(r, "voiceguard_log_predictions_total", model_id="v1", decision=d) or 0 for d in ("fake", "real")) == 3
+    assert value(r, "voiceguard_drift_pending_requests", window_size="20") == 3
+    assert value(r, "voiceguard_reviews_total", model_id="v1", decision="retrain") == 1
+    assert value(r, "voiceguard_review_retrain_needed", model_id="v1") is None
