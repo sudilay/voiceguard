@@ -313,3 +313,48 @@ tests:
             exp_annotations:
               summary: "Predictions are not written to the prediction log"
               description: "The API returned predictions in the last 10 minutes, but the prediction log has no row from that time. Check: docker compose logs api."
+
+  # No approval recorded: the first model (v1) counts as approved. The API serves v2 from minute 0.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x20'
+      - series: 'voiceguard_approved_model_info{job="exporter", instance="exporter:9105", model_id="v1", source="first-model"}'
+        values: '1x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v2"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m     # within the 10 minutes after an approval: not yet
+        alertname: ServedModelNotApproved
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts:
+          - exp_labels: {severity: warning, job: api, instance: "api:8000", default_model: v2}
+            exp_annotations:
+              summary: "The API serves v2, which is not the newest approved model"
+              description: "The API serves v2 by default, but the newest approval in the prediction log (table promotions) is for another model. Serve the approved model (DEFAULT_MODEL in .env, then docker compose up -d) or record the approval with voiceguard.monitoring.promote."
+
+  # v4 approved and served: no alert. The same with an unreadable log: no alert either.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x20'
+      - series: 'voiceguard_approved_model_info{job="exporter", instance="exporter:9105", model_id="v4", source="promote"}'
+        values: '1x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v4"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '0x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v4"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts: []

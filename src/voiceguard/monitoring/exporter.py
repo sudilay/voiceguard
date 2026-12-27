@@ -12,7 +12,9 @@ hold:
   last wrote a window and raised an alarm, and how many requests wait for the next window;
 - the reviews (voiceguard.monitoring.review) of the monitored model: how many, and for the newest one
   its EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a
-  retraining. A review row that cannot be read is logged and left out; the other metrics stay.
+  retraining. A review row that cannot be read is logged and left out; the other metrics stay;
+- the approvals (voiceguard.monitoring.promote): how many, by kind, the model to serve (the newest
+  approval's, or the first model before any approval) and the newest approval: when, who, from and to.
 
 It only reads (the file is opened read-only) and computes no signal itself: the values are the
 job's rows. A signal that cannot raise an alarm for the monitored model has no threshold series.
@@ -40,6 +42,7 @@ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from voiceguard.drift import SIGNALS
 
 from .drift_job import alarm_thresholds, requests_sql
+from .promote import FIRST_MODEL, KINDS
 from .reference import Reference
 
 RECENT_N = 200   # predictions per model in the recent fake share (the smaller drift window)
@@ -98,7 +101,8 @@ class LogCollector:
             return (self._log_metrics(con if "predictions" in tables else None)
                     + self._drift_metrics(con, "drift_windows" in tables, "drift_alarms" in tables,
                                           {"embeddings", "predictions"} <= tables)
-                    + self._review_metrics(con if "reviews" in tables else None))
+                    + self._review_metrics(con if "reviews" in tables else None)
+                    + self._promotion_metrics(con if "promotions" in tables else None))
         finally:
             con.close()
 
@@ -240,6 +244,38 @@ class LogCollector:
             if tool != old:
                 gap.add_metric([m, tool], int(tool in gaps))
         return [total, info, when, retrain, eer, caught, false_alarms, gap]
+
+    def _promotion_metrics(self, con: sqlite3.Connection | None) -> list:
+        total = CounterMetricFamily("voiceguard_promotions", "Recorded approvals (voiceguard.monitoring.promote), by kind",
+                                    labels=["kind"])
+        approved = GaugeMetricFamily("voiceguard_approved_model_info",
+                                     "The model to serve: the newest approval's (source = its kind), or the first "
+                                     "model before any approval (source = first-model)", labels=["model_id", "source"])
+        counts = dict.fromkeys(KINDS, 0)
+        newest = None
+        if con is not None:
+            counts |= dict(con.execute("SELECT kind, COUNT(*) FROM promotions GROUP BY kind").fetchall())
+            newest = con.execute("SELECT approved_at, kind, from_model, to_model, approved_by FROM promotions "
+                                 "ORDER BY id DESC LIMIT 1").fetchone()
+        for kind, c in counts.items():
+            total.add_metric([kind], c)
+        if newest is None:
+            approved.add_metric([FIRST_MODEL, "first-model"], 1)
+            return [total, approved]
+        approved_at, kind, from_model, to_model, approved_by = newest
+        approved.add_metric([to_model, kind], 1)
+        info = GaugeMetricFamily("voiceguard_promotion_info", "Newest approval",
+                                 labels=["kind", "from_model", "to_model", "approved_by"])
+        info.add_metric([kind, from_model, to_model, approved_by], 1)
+        families = [total, approved, info]
+        try:
+            when = GaugeMetricFamily("voiceguard_promotion_last_timestamp_seconds",
+                                     "When the newest approval was recorded (Unix seconds)")
+            when.add_metric([], _seconds(approved_at))
+            families.append(when)
+        except (ValueError, TypeError) as e:
+            _logger.warning("cannot read the time of the newest approval: %r", e)
+        return families
 
 
 def main(argv=None):

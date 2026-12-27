@@ -205,3 +205,27 @@ def test_a_review_row_that_cannot_be_read_leaves_the_other_metrics(tmp_path):
     assert value(r, "voiceguard_drift_pending_requests", window_size="20") == 3
     assert value(r, "voiceguard_reviews_total", model_id="v1", decision="retrain") == 1
     assert value(r, "voiceguard_review_retrain_needed", model_id="v1") is None
+
+
+def test_the_approved_model_and_the_newest_approval(tmp_path):
+    from voiceguard.monitoring.promote import record
+
+    ref, db = make_reference(tmp_path / "ref"), tmp_path / "log.db"
+    Traffic(db).write(3)
+    r = scrape(db, ref)
+    # no approval yet: the first model is the one to serve
+    assert value(r, "voiceguard_approved_model_info", model_id="v1", source="first-model") == 1
+    assert value(r, "voiceguard_promotions_total", kind="promote") == 0
+    assert value(r, "voiceguard_promotion_last_timestamp_seconds") is None
+    record(db, "promote", "v1", "v4", "v4-candidate", "Furkan", "gap")
+    record(db, "rollback", "v4", "v1", "v1", "Ayah", "false alarms")
+    for model in ("v1", "v4"):                     # the same whichever model the exporter monitors
+        r = scrape(db, ref, model)
+        assert value(r, "voiceguard_approved_model_info", model_id="v1", source="rollback") == 1
+        assert value(r, "voiceguard_approved_model_info", model_id="v1", source="first-model") is None
+        assert value(r, "voiceguard_approved_model_info", model_id="v4", source="promote") is None
+        assert value(r, "voiceguard_promotions_total", kind="promote") == 1
+        assert value(r, "voiceguard_promotions_total", kind="rollback") == 1
+        assert value(r, "voiceguard_promotion_info", kind="rollback", from_model="v4", to_model="v1",
+                     approved_by="Ayah") == 1
+        assert value(r, "voiceguard_promotion_last_timestamp_seconds") > 0

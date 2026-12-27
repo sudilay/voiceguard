@@ -80,6 +80,27 @@ groups:
             The API serves {{ $labels.default_model }} by default, but the exporter (and so the drift job)
             monitors another model. Start them with the same DEFAULT_MODEL.
 
+      # The API serves another model than the newest approved one (voiceguard.monitoring.promote; before the
+      # first approval the first model, v1, counts as approved). After an approval the team has 10 minutes to
+      # set DEFAULT_MODEL in .env and run docker compose up -d.
+      - alert: ServedModelNotApproved
+        expr: |
+          (
+            voiceguard_api_info
+              unless on (default_model)
+            label_replace(voiceguard_approved_model_info, "default_model", "$1", "model_id", "(.*)")
+          )
+          and on () (max(voiceguard_log_up) == 1)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API serves {{ $labels.default_model }}, which is not the newest approved model"
+          description: >-
+            The API serves {{ $labels.default_model }} by default, but the newest approval in the prediction
+            log (table promotions) is for another model. Serve the approved model (DEFAULT_MODEL in .env, then
+            docker compose up -d) or record the approval with voiceguard.monitoring.promote.
+
       - alert: ServiceDown
         expr: up == 0
         for: 2m
