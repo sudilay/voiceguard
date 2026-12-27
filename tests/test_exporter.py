@@ -247,3 +247,19 @@ def test_a_models_own_score_thresholds_are_published(tmp_path, models):
     assert value(without, "voiceguard_drift_threshold", window_size="20", signal="score_ks") is None
     assert value(without, "voiceguard_drift_monitor_info", model_id="v2", reference_id=Reference.load(ref).ref_id,
                  calibrated_for_model="v1") == 1
+
+
+def test_embeddings_kept_and_the_retention_period(tmp_path, monkeypatch):
+    from voiceguard.monitoring import prediction_log as pl
+    monkeypatch.setenv("EMBEDDING_RETENTION_DAYS", "7")
+    ref, db = make_reference(tmp_path / "ref"), tmp_path / "log.db"
+    monkeypatch.setattr(pl, "_now", lambda: "2030-01-02T03:04:05.678+00:00")
+    t = Traffic(db)
+    t.write(3)
+    monkeypatch.setattr(pl, "_now", lambda: "2030-01-05T00:00:00.000+00:00")
+    t.write(2, models=("v1", "v2"))      # one embedding per request, however many models
+    r = scrape(db, ref)
+    assert value(r, "voiceguard_log_embeddings") == 5
+    assert value(r, "voiceguard_embedding_retention_days") == 7
+    assert value(r, "voiceguard_log_oldest_embedding_timestamp_seconds") == \
+        datetime.fromisoformat("2030-01-02T03:04:05.678+00:00").timestamp()
