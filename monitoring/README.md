@@ -19,6 +19,12 @@ docker compose run --rm --entrypoint python drift -m voiceguard.monitoring.reten
 
 Tests: `tests/test_retention.py`.
 
+> **Not deployed yet (2026-12-27).** The running stack still uses the drift image built from commit 242e845:
+> its drift job does not delete embeddings yet and its exporter does not publish the embedding metrics. The
+> same goes for e256b74 (the score-based signals of a model with its own drift thresholds compare with the
+> reference's real recordings), which only matters once a model other than v1 is served. To deploy:
+> `docker compose build drift`, then `docker compose up -d drift exporter`. Remove this note once it is done.
+
 ## Drift job
 
 `src/voiceguard/monitoring/drift_job.py` runs as the Compose service `drift` (image built from
