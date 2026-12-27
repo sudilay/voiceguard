@@ -11,7 +11,8 @@ rules and the final evaluation.
 
 The candidate is written to <models>/<model id>/ (model.joblib, config.json) in the format of models/v2,
 so the API can load it; config.json also records the training data (counts, the TTS voices per tool,
-an id of the recordings, the cache's DVC md5, the code commit). It is not served: that needs the acceptance rules and a human who sets
+an id of the recordings, the cache's DVC md5, the code commit) and, like every model under models/, its
+data_version (voiceguard.data_version: the DVC md5s and the splits it read). It is not served: that needs the acceptance rules and a human who sets
 DEFAULT_MODEL. An existing folder is never overwritten.
 
 Run from the repository root:
@@ -37,6 +38,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from voiceguard.data_version import read_dvc_data_version
 from voiceguard.metrics import threshold_at_fpr
 from voiceguard.preprocess import PREPROCESS_VERSION
 
@@ -48,6 +50,8 @@ C = 0.1
 RECIPE = "experiments/interim/k5_combined.py (E3b candidate: whole adaptation pool)"
 THRESHOLD_A = "policy_A_1pct_fpr_on_asv_calib"
 THRESHOLD_B = "policy_B_strictest_of_asv_and_lib_calib"
+# the splits the recipe reads, as data_version lists them (models/v2/config.json)
+SPLITS = ["asv_train", "lib_adapt", "asv_calib", "lib_calib"]
 # the parts of config.json that describe the pipeline; the same for every model (models/README.md)
 PIPELINE = {
     "model_name": "voiceguard-detector",
@@ -117,6 +121,15 @@ def _dvc_md5(k2: Path) -> str | None:
     return m.group(1) if m else None
 
 
+def data_version(k2: Path) -> dict:
+    """config.json's data_version: the DVC md5s of the repository (voiceguard.data_version) when the cache is
+    that repository's data/voiceguard_embeddings_k2, else none of them; and the splits the recipe reads."""
+    k2 = k2.resolve()
+    root = k2.parent.parent
+    md5 = read_dvc_data_version(root) if k2 == root / "data" / "voiceguard_embeddings_k2" else {}
+    return {**md5, "splits": list(SPLITS)}
+
+
 def _git_commit() -> str | None:
     try:
         out = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10,
@@ -167,6 +180,7 @@ def train_candidate(k2_dir: str | Path, tools, model_id: str, seed: int = 0) -> 
         "thresholds": thr,
         "trained_on": f"ASVspoof 2019 LA train ({len(rows.asv_train)}) + lib_adapt: {sum(n_fake.values())} fakes "
                       f"({' + '.join(t.capitalize() for t in n_fake)}) + {len(rows.real)} real LibriSpeech",
+        "data_version": data_version(k2),
         "sklearn_version": sklearn.__version__,
         "training": {
             "recipe": RECIPE, "tools": list(n_fake), "n_fake": n_fake, "voices": voices,

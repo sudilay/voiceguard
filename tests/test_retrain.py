@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 
 from voiceguard.metrics import threshold_at_fpr
-from voiceguard.monitoring.retrain import (THRESHOLD_A, THRESHOLD_B, main, model_dir, rows_id, save_candidate,
-                                           select_training, train_candidate)
+from voiceguard.data_version import read_dvc_data_version
+from voiceguard.monitoring.retrain import (SPLITS, THRESHOLD_A, THRESHOLD_B, main, model_dir, rows_id,
+                                           save_candidate, select_training, train_candidate)
 from voiceguard.preprocess import PREPROCESS_VERSION
 
 DIM = 8
@@ -157,6 +158,29 @@ def test_the_candidate_has_the_format_of_v2(tmp_path):
     assert model.decision_function(np.zeros((1, DIM))).shape == (1,)
     assert float(saved["thresholds"][THRESHOLD_A]) == cfg["thresholds"][THRESHOLD_A]
     assert sorted(p.name for p in out.iterdir()) == ["config.json", "model.joblib"]
+
+
+def test_the_candidate_records_the_data_version_of_its_repository(tmp_path):
+    repo = tmp_path / "repo"
+    k2 = make_k2(repo / "data" / "voiceguard_embeddings_k2")
+    (repo / "data" / "voiceguard_embeddings_k2.dvc").write_text("outs:\n- md5: 0123abcd.dir\n  path: voiceguard_embeddings_k2\n")
+    (repo / "data" / "voiceguard_audio_k1.dvc").write_text("outs:\n- md5: 4567cdef.dir\n  path: voiceguard_audio_k1\n")
+    (repo / "dvc.lock").write_text("stages:\n  s:\n    outs:\n    - path: data/processed/manifest.csv\n      md5: 89ab\n"
+                                   "    - path: results/data_validation_report.json\n      md5: cdef\n")
+    _, cfg = train_candidate(k2, ["piper", "kokoro"], "v4")
+    assert cfg["data_version"] == {"dvc_manifest_md5": "89ab", "validation_report_md5": "cdef",
+                                   "dvc_embeddings_k2_md5": "0123abcd.dir", "dvc_audio_k1_md5": "4567cdef.dir",
+                                   "splits": SPLITS}
+    assert cfg["data_version"] == {**read_dvc_data_version(repo), "splits": SPLITS}
+    # the recipe is v2's: the same splits
+    assert SPLITS == json.loads(V2_CONFIG.read_text())["data_version"]["splits"]
+
+
+def test_a_cache_outside_a_repository_records_only_the_splits(tmp_path):
+    k2 = make_k2(tmp_path / "data" / "k2_copy")      # not data/voiceguard_embeddings_k2: its md5s are not the repo's
+    (tmp_path / "data" / "voiceguard_embeddings_k2.dvc").write_text("outs:\n- md5: 0123abcd.dir\n")
+    _, cfg = train_candidate(k2, ["piper"], "v4")
+    assert cfg["data_version"] == {"splits": SPLITS}
 
 
 def test_an_existing_folder_is_never_overwritten(tmp_path):
