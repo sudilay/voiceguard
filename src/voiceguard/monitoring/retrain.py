@@ -128,8 +128,9 @@ def _git_commit() -> str | None:
     return out.stdout.strip() or None
 
 
-def train_candidate(k2_dir: str | Path, tools, model_id: str, seed: int = 0) -> tuple[object, dict]:
-    """(fitted model, config.json contents) of a candidate trained with the fakes of `tools`."""
+def read_k2(k2_dir: str | Path) -> tuple[dict, dict]:
+    """({part: meta}, {part: layer-4 embeddings, memory-mapped}) for part "asv" and "other"; refuses a
+    cache whose rows do not match or that was made with another preprocessing."""
     k2 = Path(k2_dir)
     meta = {part: pd.read_csv(k2 / f"meta_{part}.csv", low_memory=False) for part in ("asv", "other")}
     emb = {part: np.load(k2 / f"emb_{part}_L{LAYER}.npy", mmap_mode="r") for part in meta}
@@ -138,6 +139,13 @@ def train_candidate(k2_dir: str | Path, tools, model_id: str, seed: int = 0) -> 
             raise ValueError(f"{k2}: meta_{part}.csv and emb_{part}_L{LAYER}.npy have different row counts")
         if not (meta[part].preprocess_version == PREPROCESS_VERSION).all():
             raise ValueError(f"{k2}: meta_{part}.csv was made with another preprocessing than {PREPROCESS_VERSION}")
+    return meta, emb
+
+
+def train_candidate(k2_dir: str | Path, tools, model_id: str, seed: int = 0) -> tuple[object, dict]:
+    """(fitted model, config.json contents) of a candidate trained with the fakes of `tools`."""
+    k2 = Path(k2_dir)
+    meta, emb = read_k2(k2)
     rows = select_training(meta["asv"], meta["other"], tools, seed)
 
     def take(part, r):
