@@ -128,13 +128,26 @@ is trained on and no threshold is chosen on:
 | `asvspoof2019` (old-type fakes) | ASVspoof 2019 LA `asv_val`, attacks A01–A06 | `asv_val` real |
 | `piper`, `kokoro` (our own batches) | `lib_val` fakes | `lib_val` real LibriSpeech (the same sentences) |
 
-Recordings that are also in the drift reference are left out. The TTS voices of `lib_val` were used in
-training (v2); voices no model has seen are only in `lib_test`, which no decision may use.
+Recordings that are also in the drift reference are left out.
 
-The acceptance rules of a retrained model (R1–R3) use the same validation splits. For a new tool this is
-no problem: the served model has seen neither its fakes nor acceptance data with them. The limit applies
-to the review after a retraining: a model accepted on these splits tends to show no gap on them, so that
-review is not an independent check.
+The TTS voices of `lib_val` are the voices v2 was trained on (three per tool); voices no model has seen
+are only in `lib_test`, which no decision may use. The check set therefore has no fakes of a voice that a
+retrained model has not seen:
+
+- For a tool the served model has never been trained on (v1 and Piper or Kokoro), the review is an
+  independent check: the model was trained on neither the tool's fakes nor any of its voices.
+- After a retraining, the review only measures the voices the model was trained on. It cannot show that
+  the same tool with a new voice still gets through. Sude's results (`results/interim/k5/k5_report.json`,
+  test split) show how large this is: v2's EER is 5.0 (Piper) and 5.7 (Kokoro) on the voices it was
+  trained on, but 25.8 and 16.4 on voices it has not seen, against 1.6 on the old-type fakes. The review
+  of v2 finds no gap and `RetrainNeeded` stays silent, although a new voice of these tools would be a gap
+  of roughly 15–24 points. The drift alarms still watch the traffic itself.
+- The acceptance rules of a retrained model (R1–R3) use the same validation recordings, so after a
+  retraining the review repeats their measurement instead of adding a new one.
+
+The fix needs new data and is not done: fakes of voices that are neither in training nor in `lib_test`,
+used only by the review. When fakes are made for a new tool, split its voices from the start: some voices
+for training and the acceptance rules, the others only for the review; those never go into training.
 
 Adding a new TTS tool is not one command yet. Its fakes are made and embedded like the Piper and Kokoro
 batches: generate them for the LibriSpeech sentences (`experiments/interim/k1_tts.py`), embed them into

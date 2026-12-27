@@ -10,9 +10,12 @@ only from validation splits, which no model is trained on and no threshold is ch
   real LibriSpeech recordings, whose sentences they read. Their voices were used in training (lib_val
   has only seen voices); the unseen voices are in lib_test, which no decision may use.
 
-The acceptance rules of a retrained model (R1-R3) use the same validation splits. For a new tool this
-is no problem: the served model has seen neither its fakes nor acceptance data with them. It limits the
-review after a retraining: a model accepted on these splits tends to show no gap on them.
+For a tool the served model has never been trained on, the review is an independent check. After a
+retraining it is not: the model has not seen these recordings, but it has been trained on their voices
+(lib_val has only the training voices; unseen voices are only in lib_test). The review then measures only
+seen voices (v2's EER in the K5 report: about 5 on seen voices, 16-26 on unseen ones in lib_test) and
+repeats the acceptance rules (R1-R3), which use the same validation recordings. The fix needs new data:
+fakes of voices in neither training nor lib_test, for the review only (see monitoring/README.md).
 
 Recordings that are also in the drift reference are left out. Only embeddings (layer 4, float16, as in
 the K2 cache) and labels are stored; the reviewed model scores them when the review runs.
