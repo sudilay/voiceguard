@@ -30,4 +30,5 @@ through the interfaces below, so everyone can work in parallel.
 | Canonical preprocessing | Silence and loudness alone separate real/fake with AUC 0.92 on ASVspoof (shortcut). |
 | Thresholds reported under three policies | A good EER does not mean a good deployed threshold; the 1% false-alarm target can break under drift. |
 | Drift alarm → review, not automatic retraining | Label-free signals also fire for harmless changes (new users, new microphones). |
+| Review checks the model on a labeled check set (our own TTS batches, with ASVspoof fakes as the baseline), not on traffic judged by ear | A realistic fake cannot be told from real speech by listening; the labels of fakes we generate are known. Limits: an attack from a TTS tool we do not have cannot be confirmed; after a retraining the review is not independent, because the acceptance rules use the same validation splits. |
 | Pre-registered acceptance rules on validation splits | Prevents choosing models on test data and catches poisoned feedback. |

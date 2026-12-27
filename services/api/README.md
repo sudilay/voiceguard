@@ -40,7 +40,8 @@ The first start downloads wav2vec2-base from Hugging Face (~360 MB, cached after
 ## Run with Docker
 ```bash
 docker compose up --build                 # default model v1
-DEFAULT_MODEL=v2 docker compose up        # make v2 the default; set back to v1 = rollback
+# make v2 the default: DEFAULT_MODEL=v2 in .env (copied from .env.example), then
+docker compose up -d                      # set it back to v1 and run this again = rollback
 ```
 The image bakes in the encoder, so the container starts without internet.
 
