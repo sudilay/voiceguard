@@ -1,5 +1,6 @@
-# Drift job (voiceguard.monitoring.drift_job): reads the prediction log, writes drift windows and alarms.
-# No audio model in this image: the job only reads what the service logged.
+# Drift job, metric exporter and review (voiceguard.monitoring.drift_job, .exporter, .review): they read the
+# prediction log and write drift windows, alarms and reviews. No audio model in this image: they only use what
+# the service logged and the embeddings of the review check set.
 # Build from the REPO ROOT:  docker build -f monitoring/drift/Dockerfile -t voiceguard-drift .
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MODELS_ROOT=/app/models

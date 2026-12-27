@@ -56,6 +56,28 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  # Review (voiceguard.monitoring.review, same image as the drift job): checks the served model on the labeled
+  # check set in data/review_checkset and records the result in the prediction log (table reviews). It does not
+  # run by itself; start it after a drift alarm or when fakes from a new TTS tool were added to the check set:
+  #   docker compose run --rm review [--tools piper,kokoro] [--trigger drift-alarm|new-tool|manual] [--note "..."]
+  # --log "" only prints the result. It runs the code and models baked into voiceguard-drift: rebuild that image
+  # (docker compose build drift) after changing them.
+  # Build the check set once with
+  #   python -m voiceguard.monitoring.checkset --k2 data/voiceguard_embeddings_k2 \
+  #       --reference data/drift_reference --out data/review_checkset
+  review:
+    image: voiceguard-drift
+    profiles: ["review"]   # not started by `docker compose up`
+    entrypoint: ["python", "-m", "voiceguard.monitoring.review"]
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      REVIEW_CHECKSET_PATH: /checkset
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # review the model the API serves (DEFAULT_MODEL in .env)
+    volumes:
+      - prediction_log:/data
+      - ./data/review_checkset:/checkset:ro
+    mem_limit: 512m
+
   # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
   # and keeps the series for 30 days. http://localhost:9090
   prometheus:
