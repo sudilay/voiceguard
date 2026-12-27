@@ -165,14 +165,17 @@ python -m voiceguard.monitoring.checkset --k2 data/voiceguard_embeddings_k2 \
 docker compose run --rm review --trigger drift-alarm --note "alarm on stats_psi, window 12"
 docker compose run --rm review --tools piper --trigger new-tool --note "piper added to the check set"
 docker compose run --rm review --log ""                               # only print, record nothing
+docker compose run --rm review --model v4 --trigger candidate         # a retrained model, not served yet
 ```
 
 `--tools` lists the TTS tools the team knows of (default: every tool in the check set; `--tools ""`:
 none); the old-type fakes are always included. The review checks `DEFAULT_MODEL` from `.env` and warns
-when most of the last 200 logged predictions come from another model. In Compose every run is recorded
-in the prediction log; `--log ""` only prints the result. The service runs the code and models baked
-into the `voiceguard-drift` image: rebuild it (`docker compose build drift`) after changing them. The
-check set's id is computed from its contents, so the same data has the same id on every machine.
+when most of the last 200 logged predictions come from another model; not with `--trigger candidate`, the
+review of a retrained model that passed the acceptance rules but is not served yet. In Compose every run
+is recorded in the prediction log; `--log ""` only prints the result. The service runs the code baked into
+the `voiceguard-drift` image (rebuild it with `docker compose build drift` after changing the code) and the
+models in `./models`, which Compose mounts read-only into `review`, `drift` and `api`, so a new model
+needs no image build. The check set's id is computed from its contents, so the same data has the same id on every machine.
 
 Tests: `tests/test_review.py`, `tests/test_exporter.py`.
 

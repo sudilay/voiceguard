@@ -1,5 +1,8 @@
 services:
   # Prediction service + web demo (services/api). Independent of MinIO/MLflow: it loads models from models/.
+  # models/ is mounted read-only into api, drift and review (over the copy in their images), so a new model
+  # needs no image build; a service reads it when it starts, e.g. on `docker compose up -d` after DEFAULT_MODEL
+  # in .env changed.
   api:
     build:
       context: .
@@ -13,6 +16,7 @@ services:
       PREDICTION_LOG_PATH: /data/predictions.db   # prediction log (SQLite) read by monitoring
     volumes:
       - prediction_log:/data   # keeps the log when the container is recreated
+      - ./models:/app/models:ro
     restart: unless-stopped
 
   # Drift job (monitoring/drift): every 30 s it reads the prediction log and writes drift windows and alarms
@@ -32,6 +36,7 @@ services:
     volumes:
       - prediction_log:/data
       - ./data/drift_reference:/reference:ro
+      - ./models:/app/models:ro
     mem_limit: 512m
     restart: unless-stopped
 
@@ -60,8 +65,10 @@ services:
   # check set in data/review_checkset and records the result in the prediction log (table reviews). It does not
   # run by itself; start it after a drift alarm or when fakes from a new TTS tool were added to the check set:
   #   docker compose run --rm review [--tools piper,kokoro] [--trigger drift-alarm|new-tool|manual] [--note "..."]
-  # --log "" only prints the result. It runs the code and models baked into voiceguard-drift: rebuild that image
-  # (docker compose build drift) after changing them.
+  # and for a retrained model that passed the acceptance rules but is not served yet:
+  #   docker compose run --rm review --model v4 --trigger candidate
+  # --log "" only prints the result. It runs the code baked into voiceguard-drift (rebuild that image with
+  # docker compose build drift after changing it) and the models in ./models.
   # Build the check set once with
   #   python -m voiceguard.monitoring.checkset --k2 data/voiceguard_embeddings_k2 \
   #       --reference data/drift_reference --out data/review_checkset
@@ -76,6 +83,7 @@ services:
     volumes:
       - prediction_log:/data
       - ./data/review_checkset:/checkset:ro
+      - ./models:/app/models:ro
     mem_limit: 512m
 
   # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
