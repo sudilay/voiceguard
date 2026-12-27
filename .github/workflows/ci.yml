@@ -31,6 +31,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           pip install scikit-learn==1.6.1 joblib fastapi>=0.110 httpx python-multipart>=0.0.9
+          pip install "gradio>=4.40"   # the web demo (services/api/app/ui.py), imported by test_api
 
       - name: Run core and API test suites
         env:

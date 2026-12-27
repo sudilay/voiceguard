@@ -44,7 +44,8 @@ docker compose up --build                              # 1 API replica behind Ng
 docker compose up --build --scale api=2                # 2 API replicas load-balanced by Nginx
 docker compose up --build --scale api=4                # 4 API replicas load-balanced by Nginx
 MODEL_SOURCE=mlflow docker compose up --build          # load @champion/@candidate from MLflow Registry
-DEFAULT_MODEL=v2 docker compose up                     # override local default (set back to v1 = rollback)
+# make v2 the default: DEFAULT_MODEL=v2 in .env (copied from .env.example), then
+docker compose up -d                                   # set it back to v1 and run this again = rollback
 ```
 The image bakes in the encoder, so the container starts without internet.
 

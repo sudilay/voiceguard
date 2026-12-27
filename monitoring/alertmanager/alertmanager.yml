@@ -1,0 +1,13 @@
+# Alertmanager (Compose service `alertmanager`): receives the alerts Prometheus fires (monitoring/prometheus/alerts.yml),
+# groups them per alert, and keeps silences. No channel is connected yet: the alerts are listed at
+# http://localhost:9093 and on the Grafana dashboard. To send them somewhere, add the channel to the receiver below
+# (e.g. a webhook; keep its URL out of git, in .env).
+route:
+  receiver: team
+  group_by: [alertname]
+  group_wait: 30s       # wait for alerts that fire together (e.g. two tools with a gap) to send them as one
+  group_interval: 5m
+  repeat_interval: 4h   # remind while an alert keeps firing
+
+receivers:
+  - name: team

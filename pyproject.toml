@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 model = ["torch>=2.1", "transformers>=4.40"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "prometheus-client>=0.20"]   # prometheus-client: tests of the API's /metrics and the exporter
 
 [tool.setuptools.packages.find]
 where = ["src"]

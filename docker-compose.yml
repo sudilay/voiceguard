@@ -16,6 +16,9 @@ services:
   # Prediction service + web demo (services/api). Scale with: docker compose up --scale api=N
   # By default loads models from models/ (MODEL_SOURCE=local).
   # Set MODEL_SOURCE=mlflow to fetch @champion/@candidate from the MLflow Model Registry.
+  # models/ is mounted read-only into api, drift and review (over the copy in their images), so a new model
+  # needs no image build; a service reads it when it starts, e.g. on `docker compose up -d` after DEFAULT_MODEL
+  # in .env changed.
   api:
     build:
       context: .
@@ -25,7 +28,7 @@ services:
       - "8000"
     environment:
       MODEL_SOURCE: ${MODEL_SOURCE:-local}
-      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # DEFAULT_MODEL=v2 docker compose up -> v2 is the default (rollback: set it back)
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # set in .env (see .env.example): v2 there + docker compose up -d -> v2 is the default (rollback: set it back)
       MLFLOW_TRACKING_URI: http://mlflow:5000
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
@@ -40,6 +43,158 @@ services:
       PREDICTION_LOG_PATH: /data/predictions.db   # prediction log (SQLite) read by monitoring
     volumes:
       - prediction_log:/data   # keeps the log when the container is recreated
+      - ./models:/app/models:ro
+    restart: unless-stopped
+
+  # Drift job (monitoring/drift): every 30 s it reads the prediction log and writes drift windows and alarms
+  # to it (tables drift_windows, drift_alarms); once an hour it deletes embeddings older than
+  # EMBEDDING_RETENTION_DAYS that it has already put in its windows. Needs the drift reference in data/drift_reference, built with
+  #   python -m voiceguard.monitoring.reference --k2 data/voiceguard_embeddings_k2 \
+  #       --k4-report results/interim/k4/k4_report.json --out data/drift_reference
+  drift:
+    build:
+      context: .
+      dockerfile: monitoring/drift/Dockerfile
+    image: voiceguard-drift
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      DRIFT_REFERENCE_PATH: /reference
+      DRIFT_MODEL: ${DEFAULT_MODEL:-v1}   # monitor the model the API serves
+      DRIFT_INTERVAL_S: ${DRIFT_INTERVAL_S:-30}
+      EMBEDDING_RETENTION_DAYS: ${EMBEDDING_RETENTION_DAYS:-30}   # older embeddings are deleted (hourly)
+    volumes:
+      - prediction_log:/data
+      - ./data/drift_reference:/reference:ro
+      - ./models:/app/models:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Metric exporter (voiceguard.monitoring.exporter, same image as the drift job): reads the prediction log
+  # (read-only) at each Prometheus scrape and serves what the log and the drift job know on :9105/metrics.
+  # The volume stays writable because SQLite readers of a WAL-mode file need its -shm file. It reads the monitored
+  # model's config.json for that model's own drift thresholds (voiceguard.monitoring.drift_calibrate).
+  exporter:
+    image: voiceguard-drift
+    command: ["python", "-m", "voiceguard.monitoring.exporter"]
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      DRIFT_REFERENCE_PATH: /reference
+      DRIFT_MODEL: ${DEFAULT_MODEL:-v1}
+      EXPORTER_PORT: 9105
+      EMBEDDING_RETENTION_DAYS: ${EMBEDDING_RETENTION_DAYS:-30}   # published as voiceguard_embedding_retention_days
+    ports:
+      - "127.0.0.1:9105:9105"   # this machine only (Prometheus reaches it inside Compose)
+    volumes:
+      - prediction_log:/data
+      - ./data/drift_reference:/reference:ro
+      - ./models:/app/models:ro
+    depends_on:
+      - drift   # the drift service builds the shared image
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # Review (voiceguard.monitoring.review, same image as the drift job): checks the served model on the labeled
+  # check set in data/review_checkset and records the result in the prediction log (table reviews). It does not
+  # run by itself; start it after a drift alarm or when fakes from a new TTS tool were added to the check set:
+  #   docker compose run --rm review [--tools piper,kokoro] [--trigger drift-alarm|new-tool|manual] [--note "..."]
+  # and for a retrained model that passed the acceptance rules but is not served yet:
+  #   docker compose run --rm review --model v4 --trigger candidate
+  # --log "" only prints the result. It runs the code baked into voiceguard-drift (rebuild that image with
+  # docker compose build drift after changing it) and the models in ./models.
+  # Build the check set once with
+  #   python -m voiceguard.monitoring.checkset --k2 data/voiceguard_embeddings_k2 \
+  #       --reference data/drift_reference --out data/review_checkset
+  review:
+    image: voiceguard-drift
+    profiles: ["review"]   # not started by `docker compose up`
+    entrypoint: ["python", "-m", "voiceguard.monitoring.review"]
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      REVIEW_CHECKSET_PATH: /checkset
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # review the model the API serves (DEFAULT_MODEL in .env)
+    volumes:
+      - prediction_log:/data
+      - ./data/review_checkset:/checkset:ro
+      - ./models:/app/models:ro
+    mem_limit: 512m
+
+  # Approval of the model to serve next (voiceguard.monitoring.promote, same image as the drift job): checks it
+  # (acceptance rules passed against the served model, a review on the current check set) and records who
+  # approved it and why in the prediction log (table promotions). It serves nothing: then set DEFAULT_MODEL in
+  # .env and run docker compose up -d. Only when asked:
+  #   docker compose run --rm promote --model v4 --approved-by <name> --reason "..." [--despite-gap]
+  #   docker compose run --rm promote --model v1 --rollback --approved-by <name> --reason "..."
+  promote:
+    image: voiceguard-drift
+    profiles: ["promote"]   # not started by `docker compose up`
+    entrypoint: ["python", "-m", "voiceguard.monitoring.promote"]
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      REVIEW_CHECKSET_PATH: /checkset
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # the model served now
+    volumes:
+      - prediction_log:/data
+      - ./data/review_checkset:/checkset:ro
+      - ./models:/app/models:ro
+    mem_limit: 512m
+
+  # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
+  # and keeps the series for 30 days; checks the alerting rules (monitoring/prometheus/alerts.yml) and sends firing
+  # alerts to alertmanager. http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    depends_on:
+      - alertmanager
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=30d"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Alertmanager: groups the alerts Prometheus fires and keeps silences (monitoring/alertmanager/alertmanager.yml).
+  # An alert tells the team; it does not start a review or a retraining. No channel is connected yet.
+  # http://localhost:9093
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager   # silences survive a restart
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # Grafana: the VoiceGuard dashboard (monitoring/grafana/dashboards), provisioned with the Prometheus datasource.
+  # http://localhost:3000/d/voiceguard opens it without login (read-only); admin login: admin / GRAFANA_ADMIN_PASSWORD.
+  # No home dashboard setting: Grafana would keep the copy it read at start, while the provisioned dashboard
+  # follows the file within 30 s.
+  grafana:
+    image: grafana/grafana:13.4.1
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"   # no plugin downloads at start; the dashboard uses built-in panels
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"   # this machine only: anonymous viewers are allowed
+    volumes:
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    mem_limit: 512m
     restart: unless-stopped
 
   # S3-compatible storage: DVC remote (bucket voiceguard-dvc) and MLflow artifacts (bucket mlflow-artifacts)
@@ -87,3 +242,6 @@ volumes:
   minio_data:
   mlflow_data:
   prediction_log:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:

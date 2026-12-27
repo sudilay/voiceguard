@@ -1,0 +1,360 @@
+# Unit tests for alerts.yml: promtool test rules alerts_test.yml (see monitoring/README.md).
+# Time starts at 0 (Unix seconds), one sample per minute.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # A drift alarm with no review yet, then a review after it, then a new alarm.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x30'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x30'
+      - series: 'voiceguard_drift_last_alarm_timestamp_seconds{job="exporter", instance="exporter:9105", window_size="400"}'
+        values: '_x2 120x28'
+      - series: 'voiceguard_drift_last_alarm_timestamp_seconds{job="exporter", instance="exporter:9105", window_size="200"}'
+        values: '_x5 300x14 1200x10'
+      - series: 'voiceguard_review_last_timestamp_seconds{job="exporter", instance="exporter:9105", model_id="v1"}'
+        values: '_x10 600x20'
+    alert_rule_test:
+      - eval_time: 1m     # no alarm yet
+        alertname: ReviewNeeded
+        exp_alerts: []
+      - eval_time: 3m     # alarm, no review yet
+        alertname: ReviewNeeded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", model_id: v1}
+            exp_annotations:
+              summary: "Drift alarm since the last review of v1"
+              description: "The drift job raised an alarm at 1970-01-01 00:02:00 +0000 UTC, after the newest review of v1. Look for TTS tools that are new since that review, add their fakes to the check set, then run: docker compose run --rm review --trigger drift-alarm. The alert clears when the review is recorded."
+      - eval_time: 7m     # the newest of the two window sizes counts
+        alertname: ReviewNeeded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", model_id: v1}
+            exp_annotations:
+              summary: "Drift alarm since the last review of v1"
+              description: "The drift job raised an alarm at 1970-01-01 00:05:00 +0000 UTC, after the newest review of v1. Look for TTS tools that are new since that review, add their fakes to the check set, then run: docker compose run --rm review --trigger drift-alarm. The alert clears when the review is recorded."
+      - eval_time: 12m    # review recorded after the alarm
+        alertname: ReviewNeeded
+        exp_alerts: []
+      - eval_time: 21m    # a new alarm after that review
+        alertname: ReviewNeeded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", model_id: v1}
+            exp_annotations:
+              summary: "Drift alarm since the last review of v1"
+              description: "The drift job raised an alarm at 1970-01-01 00:20:00 +0000 UTC, after the newest review of v1. Look for TTS tools that are new since that review, add their fakes to the check set, then run: docker compose run --rm review --trigger drift-alarm. The alert clears when the review is recorded."
+
+  # No alarm at all: no review is asked for, with or without a review.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ReviewNeeded
+        exp_alerts: []
+
+  # The newest review found gaps on two tools; a newer review finds none.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x20'
+      - series: 'voiceguard_review_gap{job="exporter", instance="exporter:9105", model_id="v1", tool="asvspoof2019"}'
+        values: '0x20'
+      - series: 'voiceguard_review_gap{job="exporter", instance="exporter:9105", model_id="v1", tool="piper"}'
+        values: '1x9 0x10'
+      - series: 'voiceguard_review_gap{job="exporter", instance="exporter:9105", model_id="v1", tool="kokoro"}'
+        values: '1x9 0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RetrainNeeded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", model_id: v1, tool: piper}
+            exp_annotations:
+              summary: "Review of v1 found a gap on piper"
+              description: "In the newest review of v1, the EER on piper fakes is at least 10 points worse than on the old-type fakes. Retrain; a new model is served only after the acceptance rules and a human approval."
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", model_id: v1, tool: kokoro}
+            exp_annotations:
+              summary: "Review of v1 found a gap on kokoro"
+              description: "In the newest review of v1, the EER on kokoro fakes is at least 10 points worse than on the old-type fakes. Retrain; a new model is served only after the acceptance rules and a human approval."
+      - eval_time: 15m
+        alertname: RetrainNeeded
+        exp_alerts: []
+
+  # v2 is monitored: the two score-based signals have no threshold (calibrated for v1), the other three do.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v2", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x10'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v2"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="c2st_auc"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="c2st_auc"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="novelty_rate"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="novelty_rate"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="score_ks"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="pred_fake_shift"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="stats_psi"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="stats_psi"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="400", signal="c2st_auc"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="400", signal="c2st_auc"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="400", signal="novelty_rate"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="400", signal="novelty_rate"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="400", signal="score_ks"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="400", signal="pred_fake_shift"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="400", signal="stats_psi"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="400", signal="stats_psi"}'
+        values: '0.5x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DriftBlind
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: no-thresholds, job: exporter, instance: "exporter:9105", model_id: v2, calibrated_for_model: v1, signal: score_ks}
+            exp_annotations:
+              summary: "Drift signal score_ks cannot raise alarms for v2"
+              description: "The alarm threshold of score_ks is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model (python -m voiceguard.monitoring.drift_calibrate, then docker compose restart drift exporter). The other signals still raise alarms."
+          - exp_labels: {severity: warning, reason: no-thresholds, job: exporter, instance: "exporter:9105", model_id: v2, calibrated_for_model: v1, signal: pred_fake_shift}
+            exp_annotations:
+              summary: "Drift signal pred_fake_shift cannot raise alarms for v2"
+              description: "The alarm threshold of pred_fake_shift is calibrated for v1, not for v2: the signal is recorded but raises no alarm until a threshold is calibrated for this model (python -m voiceguard.monitoring.drift_calibrate, then docker compose restart drift exporter). The other signals still raise alarms."
+
+  # Thresholds present and the same model served and monitored: not blind.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="stats_psi"}'
+        values: '0.5x10'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v1"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="c2st_auc"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="c2st_auc"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="novelty_rate"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="novelty_rate"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="score_ks"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="score_ks"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="pred_fake_shift"}'
+        values: '0x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="pred_fake_shift"}'
+        values: '0.5x10'
+      - series: 'voiceguard_drift_alarms_total{job="exporter", instance="exporter:9105", window_size="200", signal="stats_psi"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DriftBlind
+        exp_alerts: []
+
+  # The API serves v2, the exporter monitors v1.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x10'
+      - series: 'voiceguard_drift_threshold{job="exporter", instance="exporter:9105", window_size="200", signal="stats_psi"}'
+        values: '0.5x10'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v2"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DriftBlind
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: other-model, job: api, instance: "api:8000", default_model: v2}
+            exp_annotations:
+              summary: "The API serves v2, drift monitors another model"
+              description: "The API serves v2 by default, but the exporter (and so the drift job) monitors another model. Start them with the same DEFAULT_MODEL."
+
+  # The log cannot be read: that alert, not DriftBlind (the exporter then serves no thresholds).
+  - interval: 1m
+    input_series:
+      - series: 'up{job="exporter", instance="exporter:9105"}'
+        values: '1x10'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1 0x9'
+      - series: 'voiceguard_drift_monitor_info{job="exporter", instance="exporter:9105", model_id="v1", reference_id="r1", calibrated_for_model="v1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 2m     # unreadable for 1 minute only
+        alertname: PredictionLogUnreadable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PredictionLogUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: exporter, instance: "exporter:9105"}
+            exp_annotations:
+              summary: "The exporter cannot read the prediction log"
+              description: "The exporter answers but cannot open the prediction log. Check: docker compose logs exporter."
+      - eval_time: 5m
+        alertname: DriftBlind
+        exp_alerts: []
+
+  # The API stops answering at minute 3.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="api", instance="api:8000"}'
+        values: '1x2 0x10'
+      - series: 'up{job="exporter", instance="exporter:9105"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 4m     # down for 1 minute: not yet
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: api, instance: "api:8000"}
+            exp_annotations:
+              summary: "api does not answer"
+              description: "Prometheus cannot scrape api:8000. Check: docker compose ps, docker compose logs api."
+
+  # 250 requests wait for a window of 200; 300 for a window of 400 is normal.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_drift_pending_requests{job="exporter", instance="exporter:9105", window_size="200"}'
+        values: '250x20'
+      - series: 'voiceguard_drift_pending_requests{job="exporter", instance="exporter:9105", window_size="400"}'
+        values: '300x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DriftJobStuck
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DriftJobStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, job: exporter, instance: "exporter:9105", window_size: "200"}
+            exp_annotations:
+              summary: "No drift window written for 10 minutes (200 requests)"
+              description: "250 logged requests have waited for a window of 200 for 10 minutes. Check: docker compose logs drift."
+
+  # Predictions keep coming; the log keeps pace until minute 9, then gets no new row.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_api_predictions_total{job="api", instance="api:8000", model_id="v1", decision="real"}'
+        values: '0+5x30'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x30'
+      - series: 'voiceguard_log_last_prediction_timestamp_seconds{job="exporter", instance="exporter:9105"}'
+        values: '0+60x9 540x20'
+    alert_rule_test:
+      - eval_time: 15m    # newest row 6 minutes old
+        alertname: PredictionsNotLogged
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: PredictionsNotLogged
+        exp_alerts:
+          - exp_labels: {severity: critical, job: api}
+            exp_annotations:
+              summary: "Predictions are not written to the prediction log"
+              description: "The API returned predictions in the last 10 minutes, but the prediction log has no row from that time. Check: docker compose logs api."
+
+  # No predictions for a while: an old newest row is fine.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_api_predictions_total{job="api", instance="api:8000", model_id="v1", decision="real"}'
+        values: '5x30'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x30'
+      - series: 'voiceguard_log_last_prediction_timestamp_seconds{job="exporter", instance="exporter:9105"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: PredictionsNotLogged
+        exp_alerts: []
+
+  # Predictions, but the log has no prediction at all.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_api_predictions_total{job="api", instance="api:8000", model_id="v1", decision="real"}'
+        values: '0+5x30'
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PredictionsNotLogged
+        exp_alerts:
+          - exp_labels: {severity: critical, job: api}
+            exp_annotations:
+              summary: "Predictions are not written to the prediction log"
+              description: "The API returned predictions in the last 10 minutes, but the prediction log has no row from that time. Check: docker compose logs api."
+
+  # No approval recorded: the first model (v1) counts as approved. The API serves v2 from minute 0.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x20'
+      - series: 'voiceguard_approved_model_info{job="exporter", instance="exporter:9105", model_id="v1", source="first-model"}'
+        values: '1x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v2"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m     # within the 10 minutes after an approval: not yet
+        alertname: ServedModelNotApproved
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts:
+          - exp_labels: {severity: warning, job: api, instance: "api:8000", default_model: v2}
+            exp_annotations:
+              summary: "The API serves v2, which is not the newest approved model"
+              description: "The API serves v2 by default, but the newest approval in the prediction log (table promotions) is for another model. Serve the approved model (DEFAULT_MODEL in .env, then docker compose up -d) or record the approval with voiceguard.monitoring.promote."
+
+  # v4 approved and served: no alert. The same with an unreadable log: no alert either.
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '1x20'
+      - series: 'voiceguard_approved_model_info{job="exporter", instance="exporter:9105", model_id="v4", source="promote"}'
+        values: '1x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v4"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'voiceguard_log_up{job="exporter", instance="exporter:9105"}'
+        values: '0x20'
+      - series: 'voiceguard_api_info{job="api", instance="api:8000", default_model="v4"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServedModelNotApproved
+        exp_alerts: []

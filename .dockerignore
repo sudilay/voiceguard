@@ -1,0 +1,15 @@
+# Build context of every Dockerfile that builds from the repository root (services/api/Dockerfile;
+# monitoring/drift/Dockerfile has its own Dockerfile.dockerignore). The images only copy src/, models/,
+# pyproject.toml and their service folder; keep large and local-only files out of the context.
+data/
+logs/
+results/
+reports/
+docs/
+experiments/
+.git/
+.dvc/
+.env
+**/__pycache__
+**/.pytest_cache
+*.db

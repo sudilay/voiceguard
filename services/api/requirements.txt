@@ -11,5 +11,6 @@ uvicorn[standard]>=0.29
 python-multipart>=0.0.9
 gradio>=4.40
 httpx
+prometheus-client>=0.20   # GET /metrics (voiceguard.monitoring.api_metrics)
 mlflow-skinny>=2.14
 boto3>=1.34
