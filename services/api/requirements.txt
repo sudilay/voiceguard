@@ -11,3 +11,5 @@ uvicorn[standard]>=0.29
 python-multipart>=0.0.9
 gradio>=4.40
 httpx
+mlflow-skinny>=2.14
+boto3>=1.34

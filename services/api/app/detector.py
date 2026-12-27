@@ -13,9 +13,11 @@ Pipeline (must match the Kaggle job K2 that produced the training embeddings):
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -24,7 +26,10 @@ from pathlib import Path
 import joblib
 import numpy as np
 
+from voiceguard.model_registry import REGISTERED_MODEL_NAME, fetch_registry_models
 from voiceguard.preprocess import PREPROCESS_VERSION, TARGET_SR, audio_stats, canonical, load_audio
+
+logger = logging.getLogger(__name__)
 
 MAX_SECONDS = 30.0  # architecture.md: uploads longer than 30 s are rejected
 
@@ -107,33 +112,80 @@ def discover_models(models_root: Path) -> list[Path]:
 
 class Detector:
     def __init__(self, models_root: str | Path, default_model: str | None = None, encoder=None,
-                 uncertain_margin: float | None = None):
-        self.models_root = Path(models_root)
+                 uncertain_margin: float | None = None, model_source: str | None = None,
+                 mlflow_tracking_uri: str | None = None):
+        self.local_models_root = Path(models_root)
+        self._explicit_default = default_model
+        self._requested_source = (model_source or os.getenv("MODEL_SOURCE", "local")).strip().lower()
+        self.mlflow_tracking_uri = mlflow_tracking_uri or os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
+        self.mlflow_model_name = os.getenv("MLFLOW_MODEL_NAME", REGISTERED_MODEL_NAME)
+        self._registry_cache_dir = Path(os.getenv("MLFLOW_MODEL_CACHE", Path(tempfile.gettempdir()) / "voiceguard_mlflow_models"))
+        self.model_source = "local"
+        self.models_root = self.local_models_root
         self.heads: dict[str, ModelHead] = {}
-        for d in discover_models(self.models_root):
-            cfg = json.loads((d / "config.json").read_text())
-            mid = d.relative_to(self.models_root).as_posix()
-            if cfg.get("preprocess_version") != PREPROCESS_VERSION:
-                raise RuntimeError(f"{mid}: model expects {cfg.get('preprocess_version')}, code has {PREPROCESS_VERSION}")
-            self.heads[mid] = ModelHead(
-                model_id=mid, version=cfg["version"], config=cfg, clf=joblib.load(d / "model.joblib"),
-                threshold=float(cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"]),
-                description=DESCRIPTIONS.get(mid, cfg.get("trained_on", "")),
-            )
-        if not self.heads:
-            raise RuntimeError(f"no models found under {self.models_root}")
-        encs = {(h.config["encoder"], int(h.config["layer"])) for h in self.heads.values()}
-        if len(encs) != 1:
-            raise RuntimeError(f"all models must share one encoder/layer, found {encs}")
-        (enc_name, layer), = encs
+        self._reload_lock = threading.RLock()
 
-        self.default_model = default_model or os.getenv("DEFAULT_MODEL", "v1")
-        if self.default_model not in self.heads:
-            raise RuntimeError(f"DEFAULT_MODEL={self.default_model!r} not in {list(self.heads)}")
+        enc_name, layer = self._load_heads()
         self.uncertain_margin = float(os.getenv("UNCERTAIN_MARGIN", "0") if uncertain_margin is None
                                       else uncertain_margin)
         self.encoder = encoder or Wav2Vec2Encoder(
             enc_name, layer, random_weights=os.getenv("VOICEGUARD_RANDOM_ENCODER") == "1")
+
+    def _resolve_root(self) -> tuple[Path, str | None, str]:
+        if self._requested_source == "mlflow":
+            try:
+                root, champ_id = fetch_registry_models(
+                    self.mlflow_tracking_uri,
+                    self._registry_cache_dir,
+                    model_name=self.mlflow_model_name,
+                )
+                return root, champ_id, f"mlflow ({self.mlflow_tracking_uri})"
+            except Exception as exc:
+                if os.getenv("MLFLOW_STRICT") == "1":
+                    raise
+                logger.warning("MLflow registry load failed (%s); falling back to local models/", exc)
+                return self.local_models_root, None, "local (mlflow fallback)"
+        return self.local_models_root, None, "local"
+
+    def _load_heads(self) -> tuple[str, int]:
+        root, registry_default, source_label = self._resolve_root()
+        heads: dict[str, ModelHead] = {}
+        for d in discover_models(root):
+            cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+            mid = d.relative_to(root).as_posix()
+            if cfg.get("preprocess_version") != PREPROCESS_VERSION:
+                raise RuntimeError(f"{mid}: model expects {cfg.get('preprocess_version')}, code has {PREPROCESS_VERSION}")
+            heads[mid] = ModelHead(
+                model_id=mid, version=cfg["version"], config=cfg, clf=joblib.load(d / "model.joblib"),
+                threshold=float(cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"]),
+                description=DESCRIPTIONS.get(mid, cfg.get("trained_on", "")),
+            )
+        if not heads:
+            raise RuntimeError(f"no models found under {root}")
+        encs = {(h.config["encoder"], int(h.config["layer"])) for h in heads.values()}
+        if len(encs) != 1:
+            raise RuntimeError(f"all models must share one encoder/layer, found {encs}")
+        (enc_name, layer), = encs
+
+        default_mid = self._explicit_default or registry_default or os.getenv("DEFAULT_MODEL", "v1")
+        if default_mid not in heads:
+            raise RuntimeError(f"DEFAULT_MODEL={default_mid!r} not in {list(heads)}")
+
+        with self._reload_lock:
+            self.models_root = root
+            self.model_source = source_label
+            self.heads = heads
+            self.default_model = default_mid
+        return enc_name, layer
+
+    def reload(self) -> dict:
+        """Hot-reload classifier heads (e.g. after MLflow @champion promotion or rollback)."""
+        self._load_heads()
+        return {
+            "default_model": self.default_model,
+            "models_loaded": len(self.heads),
+            "model_source": self.model_source,
+        }
 
     # -- decisions -------------------------------------------------------------------------------
     def head(self, model_id: str | None) -> ModelHead:

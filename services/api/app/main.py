@@ -21,7 +21,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import RedirectResponse
 from voiceguard.monitoring import log_prediction
 
@@ -51,20 +51,29 @@ def create_app(detector: Detector | None = None, with_ui: bool = True) -> FastAP
     @app.get("/healthz")
     def healthz():
         return {"status": "ok", "default_model": det.default_model, "models_loaded": len(det.heads),
-                "uptime_s": round(time.time() - app.state.started, 1)}
+                "model_source": det.model_source, "uptime_s": round(time.time() - app.state.started, 1)}
 
     @app.get("/v1/models")
     def list_models():
         return {
             "default": det.default_model,
+            "model_source": det.model_source,
             "encoder": getattr(det.encoder, "name", type(det.encoder).__name__),
             "models": [
                 {"model_id": h.model_id, "version": h.version, "threshold": h.threshold,
                  "description": h.description, "trained_on": h.config.get("trained_on"),
+                 "data_version": h.config.get("data_version"),
                  "acceptance": h.config.get("acceptance")}
                 for h in det.heads.values()
             ],
         }
+
+    @app.post("/v1/admin/reload")
+    def reload_models(x_admin_token: str | None = Header(default=None)):
+        expected = os.getenv("ADMIN_TOKEN", "")
+        if expected and x_admin_token != expected:
+            raise HTTPException(403, "invalid or missing admin token")
+        return {"status": "reloaded", **det.reload()}
 
     @app.post("/v1/predict")
     async def predict(file: UploadFile = File(...),

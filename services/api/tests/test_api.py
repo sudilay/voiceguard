@@ -105,3 +105,28 @@ def test_threshold_decisions():
     assert d.decide(h, h.threshold) == "fake"
     assert d.decide(h, h.threshold - 0.5) == "uncertain"
     assert d.decide(h, h.threshold - 1.5) == "real"
+
+
+def test_models_expose_data_version_and_reload(client, monkeypatch):
+    models_resp = client.get("/v1/models").json()
+    assert models_resp["model_source"] == "local"
+    for m in models_resp["models"]:
+        assert "dvc_manifest_md5" in m["data_version"]
+
+    r = client.post("/v1/admin/reload")
+    assert r.status_code == 200
+    assert r.json()["status"] == "reloaded"
+
+    monkeypatch.setenv("ADMIN_TOKEN", "secret-token")
+    assert client.post("/v1/admin/reload").status_code == 403
+    assert client.post("/v1/admin/reload", headers={"X-Admin-Token": "secret-token"}).status_code == 200
+
+
+def test_mlflow_fallback_to_local(monkeypatch):
+    def _fail(*_args, **_kwargs):
+        raise ConnectionError("mlflow unreachable")
+
+    monkeypatch.setattr("app.detector.fetch_registry_models", _fail)
+    d = Detector(MODELS, encoder=StubEncoder(), model_source="mlflow", mlflow_tracking_uri="http://127.0.0.1:1")
+    assert d.model_source == "local (mlflow fallback)"
+    assert d.default_model == "v1"
