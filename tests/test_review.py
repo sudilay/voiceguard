@@ -196,6 +196,22 @@ def test_warns_when_the_log_shows_another_served_model(tmp_path, clf, capsys):
     assert served_model_warning(db, "v9") is None
 
 
+def test_a_candidate_review_gives_no_served_model_warning(tmp_path, clf, capsys):
+    from test_drift_job import Traffic
+
+    db = tmp_path / "log.db"
+    Traffic(db).write(5, models=("v1",))                 # v1 is served; v9 is a candidate
+    make_checkset(tmp_path / "cs")
+    make_model(tmp_path / "models", clf)
+    main(["--checkset", str(tmp_path / "cs"), "--models", str(tmp_path / "models"), "--model", "v9",
+          "--trigger", "candidate", "--log", str(db)])
+    captured = capsys.readouterr()
+    assert "warning" not in captured.err and "recorded as review 1" in captured.out
+    con = sqlite3.connect(db)
+    assert con.execute("SELECT model_id, trigger FROM reviews").fetchall() == [("v9", "candidate")]
+    con.close()
+
+
 def test_build_from_a_k2_folder_and_load_it_back(tmp_path):
     """The whole path a real build takes: CSV meta files, .npy embeddings, a saved drift reference."""
     from voiceguard.drift import STAT_COLUMNS

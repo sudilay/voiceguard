@@ -20,11 +20,13 @@ list: none); the old-type fakes are always included. The result depends only on 
 set and the list of known tools, so a review is rerun only when one of them has changed.
 
 The served model is the API's DEFAULT_MODEL (set in .env). With a prediction log, the review warns when
-most of the log's last MODEL_CHECK_N predictions come from another model than the one it reviews.
+most of the log's last MODEL_CHECK_N predictions come from another model than the one it reviews; not with
+--trigger candidate, the review of a retrained model that is not served yet (it passed the acceptance rules,
+voiceguard.monitoring.acceptance).
 
 Run from the repository root:
   python -m voiceguard.monitoring.review --checkset data/review_checkset --models models \\
-      [--model v1] [--tools piper,kokoro] [--trigger manual|drift-alarm|new-tool] [--note ...] [--log <db>]
+      [--model v1] [--tools piper,kokoro] [--trigger manual|drift-alarm|new-tool|candidate] [--note ...] [--log <db>]
 Env (used when the option is not given): REVIEW_CHECKSET_PATH, MODELS_ROOT, DEFAULT_MODEL (else v1),
 PREDICTION_LOG_PATH. No log (or --log ""): the result is printed, not recorded.
 """
@@ -50,7 +52,7 @@ from .prediction_log import PredictionLog
 GAP_POINTS = 10.0
 MIN_SAMPLES = 100     # fakes, and real recordings, per checked tool
 MODEL_CHECK_N = 200   # logged predictions the served-model warning looks at
-TRIGGERS = ("manual", "drift-alarm", "new-tool")
+TRIGGERS = ("manual", "drift-alarm", "new-tool", "candidate")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reviews (
@@ -59,7 +61,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     model_id      TEXT NOT NULL,
     model_version TEXT NOT NULL,
     checkset_id   TEXT NOT NULL,   -- CheckSet.set_id
-    trigger       TEXT NOT NULL,   -- manual | drift-alarm | new-tool
+    trigger       TEXT NOT NULL,   -- manual | drift-alarm | new-tool | candidate
     note          TEXT,            -- e.g. which alarm, or which tool was added
     tools         TEXT NOT NULL,   -- tools checked, old-type fakes first (comma-separated)
     decision      TEXT NOT NULL,   -- retrain | none
@@ -178,7 +180,8 @@ def main(argv=None):
     cs = CheckSet.load(args.checkset)
     clf, cfg = load_model(args.models, args.model, cs)
     tools = None if args.tools is None else [t.strip() for t in args.tools.split(",") if t.strip()]
-    if args.log and (warning := served_model_warning(args.log, args.model)):
+    # a candidate is not served yet, so the log's predictions always come from another model
+    if args.log and args.trigger != "candidate" and (warning := served_model_warning(args.log, args.model)):
         print(warning, file=sys.stderr)
     result = review(cs, clf, float(cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"]), tools)
     print(f"model {args.model} ({cfg.get('version', '?')}), threshold {result['threshold']:.2f}, "
