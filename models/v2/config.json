@@ -13,6 +13,13 @@
   "policy_B_strictest_of_asv_and_lib_calib": 7.91952296092947
  },
  "trained_on": "ASVspoof 2019 LA train (25380) + lib_adapt: 944 fakes (Piper + Kokoro, seen voices) + 472 real LibriSpeech",
+ "data_version": {
+  "dvc_manifest_md5": "629f130872f972e87a3d683ea5806ee9",
+  "dvc_embeddings_k2_md5": "39664f5bf9331d2db883857512dce649.dir",
+  "dvc_audio_k1_md5": "ca5554672e3e753a838954555f0a13ae.dir",
+  "validation_report_md5": "df76953924cbc62c8612cb51aa4748ff",
+  "splits": ["asv_train", "lib_adapt", "asv_calib", "lib_calib"]
+ },
  "acceptance": {
   "R1": true,
   "R2": true,
