@@ -86,6 +86,26 @@ services:
       - ./models:/app/models:ro
     mem_limit: 512m
 
+  # Approval of the model to serve next (voiceguard.monitoring.promote, same image as the drift job): checks it
+  # (acceptance rules passed against the served model, a review on the current check set) and records who
+  # approved it and why in the prediction log (table promotions). It serves nothing: then set DEFAULT_MODEL in
+  # .env and run docker compose up -d. Only when asked:
+  #   docker compose run --rm promote --model v4 --approved-by <name> --reason "..." [--despite-gap]
+  #   docker compose run --rm promote --model v1 --rollback --approved-by <name> --reason "..."
+  promote:
+    image: voiceguard-drift
+    profiles: ["promote"]   # not started by `docker compose up`
+    entrypoint: ["python", "-m", "voiceguard.monitoring.promote"]
+    environment:
+      PREDICTION_LOG_PATH: /data/predictions.db
+      REVIEW_CHECKSET_PATH: /checkset
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # the model served now
+    volumes:
+      - prediction_log:/data
+      - ./data/review_checkset:/checkset:ro
+      - ./models:/app/models:ro
+    mem_limit: 512m
+
   # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
   # and keeps the series for 30 days; checks the alerting rules (monitoring/prometheus/alerts.yml) and sends firing
   # alerts to alertmanager. http://localhost:9090
