@@ -43,7 +43,11 @@ The reference and the alarm thresholds are those of the interim drift experiment
 fakes, and thresholds calibrated for model v1. Three signals only look at embeddings and audio statistics,
 so their thresholds hold for every model. The two score-based signals (`score_ks`, `pred_fake_shift`) of
 another model need thresholds of their own, which `voiceguard.monitoring.drift_calibrate` writes into the
-model's `config.json` (see "Retraining"); without them the two are recorded but do not raise alarms.
+model's `config.json` (see "Retraining"); without them the two are recorded but do not raise alarms. With
+its own thresholds, a model's two score-based signals compare with the reference's 950 real recordings only:
+live traffic has no ASVspoof fakes, and a model that catches them calls far more of the whole reference fake
+than of live real speech (v2: 5.3 % against 1.2 %), so against the whole reference `pred_fake_shift` would
+alarm without any drift.
 
 Build the reference once from the K2 embedding cache (`data/voiceguard_embeddings_k2`, via DVC), then start
 the job:
@@ -205,7 +209,7 @@ is a command that runs when asked; none starts the next one.
 |---|---|---|
 | 1. Train a candidate | `python -m voiceguard.monitoring.retrain --k2 data/voiceguard_embeddings_k2 --tools piper,kokoro --model-id v4` | v2's recipe (`experiments/interim/k5_combined.py`): ASVspoof 2019 train, the `lib_adapt` fakes of the given tools and real LibriSpeech recordings; thresholds from the calibration splits. Writes `models/v4/` in the format of `models/v2`, with the training data, voices and the cache's DVC md5 in `config.json`; never over an existing folder |
 | 2. Acceptance rules | `python -m voiceguard.monitoring.acceptance --k2 data/voiceguard_embeddings_k2 --candidate v4 --champion v1` | R1–R4 against the served model on the validation splits, each model at its own policy-B threshold; the result goes into the candidate's `config.json` |
-| 3. Drift thresholds | `python -m voiceguard.monitoring.drift_calibrate --k2 data/voiceguard_embeddings_k2 --reference data/drift_reference --model v4` | the alarm thresholds of the two score-based drift signals for the candidate: the interim drift experiment's calibration (20 streams without drift, 0.99 quantile per window size) with the candidate's scores and decision threshold. Written into its `config.json` with the reference they hold for; for v1 it gives the experiment's thresholds again |
+| 3. Drift thresholds | `python -m voiceguard.monitoring.drift_calibrate --k2 data/voiceguard_embeddings_k2 --reference data/drift_reference --model v4` | the alarm thresholds of the two score-based drift signals for the candidate: the interim drift experiment's calibration (20 streams without drift, its seeds, 0.99 quantile per window size) with the candidate's scores and decision threshold, but with streams of real speech only (live traffic has no ASVspoof fakes) and against the reference's real recordings. Written into its `config.json` with the reference they hold for. A calibration written before 2026-12-27 (against the whole reference) is not used: run it again |
 | 4. Review the candidate | `docker compose run --rm review --model v4 --trigger candidate` | the review on the check set (see "Review"), recorded in the log |
 | 5. Approve | `docker compose run --rm promote --model v4 --approved-by <name> --reason "..."` | checks that the acceptance rules passed against the served model and that the newest review of this model version used the current check set (a review with a gap needs `--despite-gap`), then records who approved it and why (table `promotions`) |
 | 6. Serve | `DEFAULT_MODEL=v4` in `.env`, then `docker compose up -d` | api, drift, exporter and review read it when they start |
