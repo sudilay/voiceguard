@@ -15,9 +15,12 @@ order they were logged. The logged score is used; nothing is scored again. A req
 another model (e.g. ?model=v2) is skipped. Windows are counted per (monitored model, reference): a
 new model or a new reference starts again at window 0.
 
-The alarm thresholds were calibrated for one model (v1, in the interim drift experiment). For any
-other model the two score-based signals (score_ks, pred_fake_shift) are still recorded but cannot
-raise an alarm until thresholds are calibrated for that model.
+The reference's alarm thresholds were calibrated for one model (v1, in the interim drift experiment).
+Three signals only look at embeddings and audio statistics, so their thresholds hold for every model.
+The two score-based signals (score_ks, pred_fake_shift) of another model use the thresholds in that
+model's config.json (field drift_calibration, written by voiceguard.monitoring.drift_calibrate) when
+they were calibrated for this reference; without them the two are still recorded but cannot raise an
+alarm.
 
 Window i uses seed i for the c2st signal, like the experiment's seed-0 streams, so replaying such a
 stream through the log gives the experiment's numbers.
@@ -50,6 +53,8 @@ from .prediction_log import PredictionLog
 from .reference import Reference
 
 SCORE_SIGNALS = {"score_ks", "pred_fake_shift"}
+CALIBRATION_KEY = "drift_calibration"   # config.json field written by voiceguard.monitoring.drift_calibrate
+DECISION_THRESHOLD = "policy_A_1pct_fpr_on_asv_calib"
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS drift_windows (
@@ -111,14 +116,52 @@ class Monitor:
         return sorted(self.thresholds)
 
 
-def alarm_thresholds(info: dict, model_id: str) -> dict:
-    """window size -> signal -> alarm threshold for `model_id`, from a reference's info; None where the
-    signal cannot alarm (score-based signals of a model the thresholds were not calibrated for)."""
+def score_calibration(cfg: dict, model_id: str, ref: Reference) -> dict | None:
+    """window size -> score-based signal -> alarm threshold, from the model's config.json (`cfg`), or None
+    if it has none for this reference at the model's decision threshold (a calibration for another
+    reference, threshold or set of windows is logged and not used)."""
+    cal = cfg.get(CALIBRATION_KEY)
+    if cal is None:
+        return None
+    windows = sorted(int(w) for w in ref.info["alarm"]["windows"])
+    thr = cal.get("thresholds") or {}
+    if cal.get("reference_id") != ref.ref_id:
+        why = f"for reference {cal.get('reference_id')}, not {ref.ref_id}"
+    elif cal.get("decision_threshold") != float(cfg["thresholds"][DECISION_THRESHOLD]):
+        why = f"at decision threshold {cal.get('decision_threshold')}, not {cfg['thresholds'][DECISION_THRESHOLD]}"
+    elif sorted(thr) != sorted(str(w) for w in windows) or any(set(thr[str(w)]) != SCORE_SIGNALS for w in windows):
+        why = f"for other windows or signals than {windows} and {sorted(SCORE_SIGNALS)}"
+    else:
+        return {w: {s: float(thr[str(w)][s]) for s in SCORE_SIGNALS} for w in windows}
+    _logger.warning("%s: the drift thresholds in its config.json were calibrated %s: not used", model_id, why)
+    return None
+
+
+def own_calibration(models_root: str | Path, model_id: str, ref: Reference) -> dict | None:
+    """score_calibration() of <models_root>/<model_id>/config.json."""
+    cfg = json.loads((Path(models_root) / model_id / "config.json").read_text())
+    return score_calibration(cfg, model_id, ref)
+
+
+def alarm_thresholds(info: dict, model_id: str, own: dict | None = None) -> dict:
+    """window size -> signal -> alarm threshold for `model_id`, from a reference's info. The score-based
+    signals take `own` (the model's own calibration, see score_calibration) when it is given; without it
+    they keep the reference's thresholds only for the model those were calibrated for, else None (the
+    signal cannot alarm)."""
     alarm = info["alarm"]
     calibrated = alarm["calibrated_for_model"] == model_id
-    return {int(w): {s: (float(alarm["thresholds"][str(w)][s]) if calibrated or s not in SCORE_SIGNALS else None)
-                     for s in SIGNALS}
-            for w in alarm["windows"]}
+    out = {}
+    for w in alarm["windows"]:
+        row = {}
+        for s in SIGNALS:
+            if s in SCORE_SIGNALS and own is not None:
+                row[s] = float(own[int(w)][s])
+            elif s in SCORE_SIGNALS and not calibrated:
+                row[s] = None
+            else:
+                row[s] = float(alarm["thresholds"][str(w)][s])
+        out[int(w)] = row
+    return out
 
 
 def load_monitor(reference_path: str | Path, models_root: str | Path, model_id: str) -> Monitor:
@@ -129,13 +172,17 @@ def load_monitor(reference_path: str | Path, models_root: str | Path, model_id: 
         raise ValueError(f"{model_id} (layer {cfg['layer']}, {cfg['preprocess_version']}) does not match the "
                          f"reference (layer {ref.info['layer']}, {ref.info['preprocess_version']})")
     clf = joblib.load(d / "model.joblib")
-    threshold = float(cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"])
+    threshold = float(cfg["thresholds"][DECISION_THRESHOLD])
     alarm = ref.info["alarm"]
-    if alarm["calibrated_for_model"] != model_id:
-        _logger.warning("alarm thresholds were calibrated for %s, not %s: %s cannot raise alarms",
+    own = score_calibration(cfg, model_id, ref)
+    if own is not None:
+        _logger.info("%s: %s use the alarm thresholds in its config.json", model_id, ", ".join(sorted(SCORE_SIGNALS)))
+    elif alarm["calibrated_for_model"] != model_id:
+        _logger.warning("alarm thresholds were calibrated for %s, not %s: %s cannot raise alarms until they are "
+                        "calibrated for it (voiceguard.monitoring.drift_calibrate)",
                         alarm["calibrated_for_model"], model_id, ", ".join(sorted(SCORE_SIGNALS)))
-    return Monitor(model_id, ref.ref_id, ref.model(clf, threshold, seed=0), alarm_thresholds(ref.info, model_id),
-                   int(alarm["consecutive"]))
+    return Monitor(model_id, ref.ref_id, ref.model(clf, threshold, seed=0),
+                   alarm_thresholds(ref.info, model_id, own), int(alarm["consecutive"]))
 
 
 def run_once(log_path: str | Path, mon: Monitor) -> dict:

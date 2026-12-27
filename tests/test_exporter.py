@@ -7,7 +7,7 @@ from voiceguard.monitoring.drift_job import SCORE_SIGNALS, load_monitor, run_onc
 from voiceguard.monitoring.exporter import LogCollector
 from voiceguard.monitoring.reference import Reference
 
-from test_drift_job import NEVER, Traffic, make_reference, models, rows  # noqa: F401  (models: fixture)
+from test_drift_job import NEVER, Traffic, calibrate_by_hand, make_reference, models, rows  # noqa: F401  (models: fixture)
 
 
 def scrape(db, ref, model_id="v1", **kw):
@@ -229,3 +229,21 @@ def test_the_approved_model_and_the_newest_approval(tmp_path):
         assert value(r, "voiceguard_promotion_info", kind="rollback", from_model="v4", to_model="v1",
                      approved_by="Ayah") == 1
         assert value(r, "voiceguard_promotion_last_timestamp_seconds") > 0
+
+
+def test_a_models_own_score_thresholds_are_published(tmp_path, models):
+    zero = {s: 0.0 for s in SIGNALS}
+    ref, db = make_reference(tmp_path / "ref", thresholds=zero, calibrated_for="v1"), tmp_path / "log.db"
+    own = {"score_ks": 0.3, "pred_fake_shift": 0.2}
+    calibrate_by_hand(models, "v2", ref, {"20": own, "40": own})
+    Traffic(db).write(40, models=("v2",))
+    run_once(db, load_monitor(ref, models, "v2"))
+    r = scrape(db, ref, "v2", models_root=models)
+    for s in SIGNALS:
+        assert value(r, "voiceguard_drift_threshold", window_size="20", signal=s) == own.get(s, 0.0)
+    assert value(r, "voiceguard_drift_monitor_info", model_id="v2", reference_id=Reference.load(ref).ref_id,
+                 calibrated_for_model="v2") == 1
+    without = scrape(db, ref, "v2")      # without the models folder, as before: no score thresholds
+    assert value(without, "voiceguard_drift_threshold", window_size="20", signal="score_ks") is None
+    assert value(without, "voiceguard_drift_monitor_info", model_id="v2", reference_id=Reference.load(ref).ref_id,
+                 calibrated_for_model="v1") == 1

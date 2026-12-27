@@ -42,7 +42,8 @@ services:
 
   # Metric exporter (voiceguard.monitoring.exporter, same image as the drift job): reads the prediction log
   # (read-only) at each Prometheus scrape and serves what the log and the drift job know on :9105/metrics.
-  # The volume stays writable because SQLite readers of a WAL-mode file need its -shm file.
+  # The volume stays writable because SQLite readers of a WAL-mode file need its -shm file. It reads the monitored
+  # model's config.json for that model's own drift thresholds (voiceguard.monitoring.drift_calibrate).
   exporter:
     image: voiceguard-drift
     command: ["python", "-m", "voiceguard.monitoring.exporter"]
@@ -56,6 +57,7 @@ services:
     volumes:
       - prediction_log:/data
       - ./data/drift_reference:/reference:ro
+      - ./models:/app/models:ro
     depends_on:
       - drift   # the drift service builds the shared image
     mem_limit: 256m

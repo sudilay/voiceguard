@@ -9,7 +9,7 @@ from sklearn.linear_model import LogisticRegression
 from voiceguard.drift import SIGNALS, STAT_COLUMNS
 from voiceguard.monitoring import PredictionLog
 from voiceguard.monitoring import prediction_log as pl
-from voiceguard.monitoring.drift_job import SCORE_SIGNALS, load_monitor, run_once
+from voiceguard.monitoring.drift_job import CALIBRATION_KEY, SCORE_SIGNALS, load_monitor, run_once
 from voiceguard.monitoring.reference import FORMAT, Reference
 from voiceguard.preprocess import PREPROCESS_VERSION
 
@@ -182,3 +182,49 @@ def test_empty_log_is_fine(tmp_path, models):
     mon = load_monitor(make_reference(tmp_path / "ref"), models, "v1")
     s = run_once(tmp_path / "new.db", mon)
     assert s["windows"][20] == {"new": 0, "total": 0, "pending_requests": 0} and s["new_alarms"] == []
+
+
+def calibrate_by_hand(models, model_id, ref_path, thresholds, **fields):
+    """Writes a drift_calibration into the model's config.json, as voiceguard.monitoring.drift_calibrate does."""
+    path = models / model_id / "config.json"
+    cfg = json.loads(path.read_text())
+    cfg[CALIBRATION_KEY] = {"reference_id": Reference.load(ref_path).ref_id,
+                            "decision_threshold": cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"],
+                            "thresholds": thresholds} | fields
+    path.write_text(json.dumps(cfg))
+
+
+def test_a_models_own_score_thresholds_let_it_alarm(tmp_path, models):
+    zero = {s: 0.0 for s in SIGNALS}
+    ref = make_reference(tmp_path / "ref", windows=(20,), thresholds=zero, calibrated_for="v1")
+    calibrate_by_hand(models, "v2", ref, {"20": {"score_ks": -1.0, "pred_fake_shift": -2.0}})
+    mon = load_monitor(ref, models, "v2")
+    assert mon.thresholds[20] == zero | {"score_ks": -1.0, "pred_fake_shift": -2.0}
+    db = tmp_path / "log.db"
+    Traffic(db).write(40, models=("v2",))
+    s = run_once(db, mon)
+    assert {a["signal"] for a in s["new_alarms"]} >= SCORE_SIGNALS
+    alarms = {a["signal"]: a["threshold"] for a in rows(db, "drift_alarms")}
+    assert alarms["score_ks"] == -1.0 and alarms["pred_fake_shift"] == -2.0
+
+
+def test_own_thresholds_take_the_place_of_the_references_for_its_model(tmp_path, models):
+    thr = {s: NEVER for s in SIGNALS}
+    ref = make_reference(tmp_path / "ref", windows=(20,), thresholds=thr, calibrated_for="v1")
+    calibrate_by_hand(models, "v1", ref, {"20": {"score_ks": 0.3, "pred_fake_shift": 0.2}})
+    assert load_monitor(ref, models, "v1").thresholds[20] == thr | {"score_ks": 0.3, "pred_fake_shift": 0.2}
+
+
+@pytest.mark.parametrize("change", [
+    {"reference_id": "000000000000"},
+    {"decision_threshold": 0.5},
+    {"thresholds": {"40": {"score_ks": 0.3, "pred_fake_shift": 0.2}}},
+    {"thresholds": {"20": {"score_ks": 0.3}}},
+])
+def test_own_thresholds_for_another_reference_threshold_or_window_are_not_used(tmp_path, models, caplog, change):
+    ref = make_reference(tmp_path / "ref", windows=(20,), calibrated_for="v1")
+    calibrate_by_hand(models, "v2", ref, **({"thresholds": {"20": {"score_ks": 0.3, "pred_fake_shift": 0.2}}} | change))
+    mon = load_monitor(ref, models, "v2")
+    assert all(mon.thresholds[20][s] is None for s in SCORE_SIGNALS)
+    assert all(mon.thresholds[20][s] == NEVER for s in set(SIGNALS) - SCORE_SIGNALS)
+    assert "not used" in caplog.text

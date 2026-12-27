@@ -17,12 +17,14 @@ hold:
   approval's, or the first model before any approval) and the newest approval: when, who, from and to.
 
 It only reads (the file is opened read-only) and computes no signal itself: the values are the
-job's rows. A signal that cannot raise an alarm for the monitored model has no threshold series.
+job's rows. The alarm thresholds are the drift job's: the reference's, and for the score-based signals
+those in the model's config.json when it has them (voiceguard.monitoring.drift_calibrate). A signal
+that cannot raise an alarm for the monitored model has no threshold series.
 
 Run from the repository root:
   python -m voiceguard.monitoring.exporter --log <predictions.db> --reference data/drift_reference \\
-      [--model v1] [--port 9105]
-Env (used when the option is not given): PREDICTION_LOG_PATH, DRIFT_REFERENCE_PATH,
+      [--models models] [--model v1] [--port 9105]
+Env (used when the option is not given): PREDICTION_LOG_PATH, DRIFT_REFERENCE_PATH, MODELS_ROOT,
 DRIFT_MODEL (default: DEFAULT_MODEL, else v1), EXPORTER_PORT (default 9105).
 """
 from __future__ import annotations
@@ -41,7 +43,7 @@ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 
 from voiceguard.drift import SIGNALS
 
-from .drift_job import alarm_thresholds, requests_sql
+from .drift_job import alarm_thresholds, own_calibration, requests_sql
 from .promote import FIRST_MODEL, KINDS
 from .reference import Reference
 
@@ -58,20 +60,23 @@ class LogCollector:
     """Prometheus collector over one prediction log, for one monitored model and reference."""
 
     def __init__(self, log_path: str | Path, model_id: str, reference_id: str, reference_info: dict,
-                 recent: int = RECENT_N):
+                 recent: int = RECENT_N, own: dict | None = None):
         self.log_path = Path(log_path)
         self.model_id = model_id
         self.reference_id = reference_id
-        self.calibrated_for = reference_info["alarm"]["calibrated_for_model"]
-        self.thresholds = alarm_thresholds(reference_info, model_id)
+        # the model the score-based thresholds were calibrated for; `own`: the model's own calibration
+        self.calibrated_for = model_id if own is not None else reference_info["alarm"]["calibrated_for_model"]
+        self.thresholds = alarm_thresholds(reference_info, model_id, own)
         self.recent = recent
         self._error = None
         self._review_error = None
 
     @classmethod
-    def from_reference(cls, log_path, reference_path, model_id: str, **kw) -> "LogCollector":
+    def from_reference(cls, log_path, reference_path, model_id: str, models_root=None, **kw) -> "LogCollector":
+        """With `models_root`, the model's config.json is read for its own score-based thresholds."""
         ref = Reference.load(reference_path)
-        return cls(log_path, model_id, ref.ref_id, ref.info, **kw)
+        own = None if models_root is None else own_calibration(models_root, model_id, ref)
+        return cls(log_path, model_id, ref.ref_id, ref.info, own=own, **kw)
 
     def collect(self):
         up = GaugeMetricFamily("voiceguard_log_up", "1 if the prediction log could be read at this scrape")
@@ -282,13 +287,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Prometheus exporter for the prediction log and the drift job.")
     ap.add_argument("--log", default=os.getenv("PREDICTION_LOG_PATH"))
     ap.add_argument("--reference", default=os.getenv("DRIFT_REFERENCE_PATH"))
+    ap.add_argument("--models", default=os.getenv("MODELS_ROOT", "models"))
     ap.add_argument("--model", default=os.getenv("DRIFT_MODEL", os.getenv("DEFAULT_MODEL", "v1")))
     ap.add_argument("--port", type=int, default=int(os.getenv("EXPORTER_PORT", "9105")))
     args = ap.parse_args(argv)
     if not args.log or not args.reference:
         ap.error("--log and --reference (or PREDICTION_LOG_PATH and DRIFT_REFERENCE_PATH) are required")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    collector = LogCollector.from_reference(args.log, args.reference, args.model)
+    collector = LogCollector.from_reference(args.log, args.reference, args.model, models_root=args.models)
     registry = CollectorRegistry()
     registry.register(collector)
     start_http_server(args.port, registry=registry)
