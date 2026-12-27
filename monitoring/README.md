@@ -47,7 +47,7 @@ Two Prometheus endpoints:
 | Endpoint | Code | What it tells |
 |---|---|---|
 | API `:8000/metrics` | `src/voiceguard/monitoring/api_metrics.py` | the running service: `/v1/predict` requests by model and status, latency, requests in progress, decisions per model |
-| exporter `:9105/metrics` | `src/voiceguard/monitoring/exporter.py` | the prediction log, the drift job and the reviews: predictions per model and decision, recent fake share, the newest window's signals and thresholds, windows, alarms, requests waiting for the next window; reviews by decision and, for the newest review, EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a retraining |
+| exporter `:9105/metrics` | `src/voiceguard/monitoring/exporter.py` | the prediction log, the drift job and the reviews: predictions per model and decision, recent fake share, the newest window's signals and thresholds, windows, alarms and the time of the newest one, requests waiting for the next window; reviews by decision and, for the newest review, EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a retraining |
 
 The exporter (Compose service `exporter`, same image as `drift`) opens the log read-only at each scrape and
 computes no signal itself; a signal that cannot raise an alarm for the served model has no threshold series.
@@ -64,21 +64,23 @@ Tests: `services/api/tests/test_api_metrics.py`, `tests/test_exporter.py`.
 Prometheus (`monitoring/prometheus/prometheus.yml`) scrapes both endpoints every 15 s and keeps 30 days.
 Grafana opens the VoiceGuard dashboard (`monitoring/grafana/dashboards/voiceguard.json`) with the
 Prometheus datasource already set up; both are provisioned from `monitoring/grafana/provisioning`, so
-changes go into those files, not the UI.
+changes go into those files, not the UI. Grafana reads the dashboard file again every 30 s, so a change
+shows after a reload of the page, without restarting Grafana.
 
 ```bash
-docker compose up -d api drift exporter prometheus grafana
-# http://localhost:3000  dashboard, no login needed to view (admin: admin / GRAFANA_ADMIN_PASSWORD)
-# http://localhost:9090  Prometheus (Status > Targets: api and exporter should be up)
+docker compose up -d api drift exporter prometheus alertmanager grafana
+# http://localhost:3000/d/voiceguard  dashboard, no login needed to view (admin: admin / GRAFANA_ADMIN_PASSWORD)
+# http://localhost:9090  Prometheus (Status > Targets: api, exporter and alertmanager should be up)
+# http://localhost:9093  Alertmanager (alerts, silences)
 ```
 
-The dashboard has four parts: the prediction API (status, requests, latency), the predictions of the
-served model (log counts, fake share), drift for one window size (monitored model and reference,
+The dashboard has five parts: the firing alerts, the prediction API (status, requests, latency), the
+predictions of the served model (log counts, fake share), drift for one window size (monitored model and reference,
 windows, requests waiting, which signals are over their threshold, alarms, and each signal with its
 threshold over time), and the newest review (decision, what started it, EER, gap, share caught and false
 alarms per tool). A review without a gap is shown in a neutral color, not green: no gap on the check set
-does not show that the model is good. Prometheus, Grafana and the exporter listen on this machine only
-(127.0.0.1).
+does not show that the model is good. Prometheus, Alertmanager, Grafana and the exporter listen on this
+machine only (127.0.0.1).
 
 ## Review
 
@@ -161,4 +163,40 @@ check set's id is computed from its contents, so the same data has the same id o
 
 Tests: `tests/test_review.py`, `tests/test_exporter.py`.
 
-Planned: alerts on the drift metrics.
+## Alerts
+
+Prometheus checks the rules in `monitoring/prometheus/alerts.yml` every 15 s and sends firing alerts to
+Alertmanager (`monitoring/alertmanager/alertmanager.yml`), which groups them per alert, reminds every 4 hours
+while one keeps firing, and keeps silences. An alert tells the team; it does not start a review or a
+retraining, because a review gives the same result until the model, the check set or the list of known
+tools changes. No channel is connected yet: the alerts are shown at http://localhost:9093 and at the top of
+the Grafana dashboard. A channel (for example a webhook) goes into the receiver `team`, with its URL in `.env`.
+
+Grafana's own alerting is not used. The Alerts box on Grafana's home page (http://localhost:3000) shows
+only alerts defined in Grafana, so it says "All clear" even while these alerts fire; Grafana lists our rules
+under Alerting > Alert rules > Prometheus.
+
+| Alert | Fires when | Clears when | What to do |
+|---|---|---|---|
+| `ReviewNeeded` | the drift job raised an alarm after the newest review of the monitored model (or there is no review yet) | a review is recorded | look for TTS tools that are new since that review, add their fakes to the check set, run the review with `--trigger drift-alarm` |
+| `RetrainNeeded` | the newest review found a gap; one alert per tool | a newer review finds no gap, or another model is monitored | retrain; the new model is served only after the acceptance rules and a human approval |
+| `DriftBlind` | a drift signal has no alarm threshold for the monitored model, one alert per signal (`reason=no-thresholds`), or the API serves another model than the exporter monitors (`reason=other-model`) | thresholds exist for the model; the same `DEFAULT_MODEL` everywhere | calibrate the signal's thresholds for the new model; start every service with the `DEFAULT_MODEL` of `.env` |
+| `ServiceDown` | Prometheus cannot scrape `api`, `exporter` or `alertmanager` for 2 minutes | it answers again | `docker compose ps`, `docker compose logs <service>` |
+| `PredictionLogUnreadable` | the exporter cannot open the prediction log for 2 minutes | the log is readable | `docker compose logs exporter` |
+| `DriftJobStuck` | a full window of requests (200 or 400) has waited for 10 minutes | the job writes the window | `docker compose logs drift` |
+| `PredictionsNotLogged` | the API returned predictions in the last 10 minutes, but the log has no row from that time | rows arrive again | `docker compose logs api` |
+
+The two score-based drift signals (`score_ks`, `pred_fake_shift`) depend on the model, and their alarm
+thresholds are calibrated for v1 only. While another model is served, `DriftBlind` fires for these two,
+and only the other three signals can raise an alarm until thresholds are calibrated for that model.
+
+A harmless but lasting change (new users, new microphones) raises a drift alarm every two windows, so
+`ReviewNeeded` comes back after each review. Silence it in Alertmanager for a while (Silence, with a
+comment on why), or decide to renew the drift reference.
+
+The rules have unit tests (`monitoring/prometheus/alerts_test.yml`), run with the Prometheus image:
+
+```bash
+docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" -w /rules --entrypoint promtool \
+    prom/prometheus:v3.17.0 test rules alerts_test.yml
+```
