@@ -10,21 +10,27 @@ from voiceguard.drift import SIGNALS, STAT_COLUMNS
 from voiceguard.monitoring import PredictionLog
 from voiceguard.monitoring import prediction_log as pl
 from voiceguard.monitoring.drift_job import CALIBRATION_KEY, SCORE_SIGNALS, load_monitor, run_once
-from voiceguard.monitoring.reference import FORMAT, Reference
+from voiceguard.monitoring.reference import BASELINE_REAL, FORMAT, Reference
 from voiceguard.preprocess import PREPROCESS_VERSION
 
 DIM = 8
 NEVER = 1e9   # a threshold no signal reaches
+DROP = object()   # calibrate_by_hand: leave this field out
 
 
-def make_reference(path, windows=(20, 40), thresholds=None, calibrated_for="v1", seed=0):
+def make_reference(path, windows=(20, 40), thresholds=None, calibrated_for="v1", seed=0, n_real=300, fake_shift=0.0):
+    """300 recordings, the first `n_real` real; the others are fakes, shifted by `fake_shift` along dimension 0
+    (the one the test models score)."""
     rng = np.random.default_rng(seed)
     n = 300
     thr = {s: NEVER for s in SIGNALS} if thresholds is None else thresholds
-    info = {"format": FORMAT, "n": n, "layer": 4, "preprocess_version": PREPROCESS_VERSION,
+    info = {"format": FORMAT, "n": n, "n_real": n_real, "n_fake": n - n_real, "layer": 4,
+            "preprocess_version": PREPROCESS_VERSION,
             "alarm": {"windows": list(windows), "consecutive": 2, "calibrated_for_model": calibrated_for,
                       "thresholds": {str(w): dict(thr) for w in windows}}}
-    Reference(np.array([f"ref{i}" for i in range(n)]), rng.normal(size=(n, DIM)).astype(np.float16),
+    emb = rng.normal(size=(n, DIM))
+    emb[n_real:, 0] += fake_shift
+    Reference(np.array([f"ref{i}" for i in range(n)]), emb.astype(np.float16),
               rng.normal(size=(n, len(STAT_COLUMNS))), info).save(path)
     return path
 
@@ -185,12 +191,14 @@ def test_empty_log_is_fine(tmp_path, models):
 
 
 def calibrate_by_hand(models, model_id, ref_path, thresholds, **fields):
-    """Writes a drift_calibration into the model's config.json, as voiceguard.monitoring.drift_calibrate does."""
+    """Writes a drift_calibration into the model's config.json, as voiceguard.monitoring.drift_calibrate does
+    (a field given as DROP is left out)."""
     path = models / model_id / "config.json"
     cfg = json.loads(path.read_text())
-    cfg[CALIBRATION_KEY] = {"reference_id": Reference.load(ref_path).ref_id,
-                            "decision_threshold": cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"],
-                            "thresholds": thresholds} | fields
+    cal = {"reference_id": Reference.load(ref_path).ref_id,
+           "decision_threshold": cfg["thresholds"]["policy_A_1pct_fpr_on_asv_calib"],
+           "score_baseline": BASELINE_REAL, "thresholds": thresholds} | fields
+    cfg[CALIBRATION_KEY] = {k: v for k, v in cal.items() if v is not DROP}
     path.write_text(json.dumps(cfg))
 
 
@@ -208,6 +216,25 @@ def test_a_models_own_score_thresholds_let_it_alarm(tmp_path, models):
     assert alarms["score_ks"] == -1.0 and alarms["pred_fake_shift"] == -2.0
 
 
+def test_own_thresholds_compare_with_the_references_real_recordings(tmp_path, models):
+    """As drift_calibrate calibrated them: the reference's 50 fakes (scoring high) are left out of the score-based
+    signals of a model with its own thresholds; a model without them keeps the whole reference."""
+    ref = make_reference(tmp_path / "ref", windows=(20,), n_real=250, fake_shift=6.0)
+    calibrate_by_hand(models, "v2", ref, {"20": {"score_ks": NEVER, "pred_fake_shift": NEVER}})
+    clf = joblib.load(models / "v2" / "model.joblib")
+    scores = clf.decision_function(Reference.load(ref).embedding.astype(np.float32))
+    own, whole = load_monitor(ref, models, "v2").reference, load_monitor(ref, models, "v1").reference
+    assert np.allclose(own.scores, scores[:250]) and np.allclose(whole.scores, scores)
+    assert own.pred_fake_rate == pytest.approx((scores[:250] >= 0).mean())
+    assert whole.pred_fake_rate == pytest.approx((scores >= 0).mean()) and whole.pred_fake_rate > own.pred_fake_rate + 0.05
+    db = tmp_path / "log.db"
+    Traffic(db).write(20, models=("v2",))
+    run_once(db, load_monitor(ref, models, "v2"))
+    logged = np.array([r["score"] for r in rows(db, "predictions")])
+    (w,) = rows(db, "drift_windows")
+    assert w["pred_fake_shift"] == pytest.approx(abs((logged >= 0).mean() - own.pred_fake_rate))
+
+
 def test_own_thresholds_take_the_place_of_the_references_for_its_model(tmp_path, models):
     thr = {s: NEVER for s in SIGNALS}
     ref = make_reference(tmp_path / "ref", windows=(20,), thresholds=thr, calibrated_for="v1")
@@ -217,6 +244,9 @@ def test_own_thresholds_take_the_place_of_the_references_for_its_model(tmp_path,
 
 @pytest.mark.parametrize("change", [
     {"reference_id": "000000000000"},
+    {"score_baseline": DROP},           # written by drift_calibrate before 2026-12-27: whole reference
+    {"score_baseline": None},
+    {"score_baseline": "reference"},
     {"decision_threshold": 0.5},
     {"thresholds": {"40": {"score_ks": 0.3, "pred_fake_shift": 0.2}}},
     {"thresholds": {"20": {"score_ks": 0.3}}},

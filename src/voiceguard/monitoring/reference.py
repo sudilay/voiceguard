@@ -15,6 +15,13 @@ K2 cache), audio statistics, and the alarm thresholds with the model they were c
 Reference scores are computed with the served model when the reference is loaded, so they always
 match the scores in the prediction log.
 
+The two score-based signals (score_ks, pred_fake_shift) compare a window's scores with the reference's.
+For the model the experiment calibrated (v1) they use the whole reference, as the experiment did. For a
+model with its own drift thresholds (voiceguard.monitoring.drift_calibrate) they use the reference's real
+recordings only: live traffic has no ASVspoof fakes, and a model that catches them calls far more of the
+whole reference fake than of live real speech (v2: 5.3 % against 1.2 %), so that difference alone would
+raise alarms.
+
 Build it from the K2 cache (run from the repository root):
   python -m voiceguard.monitoring.reference --k2 data/voiceguard_embeddings_k2 \\
       --k4-report results/interim/k4/k4_report.json --out data/drift_reference
@@ -41,6 +48,8 @@ WINDOWS = [200, 400]
 CONSECUTIVE = 2
 THRESHOLDS_MODEL = "v1"   # k4_drift.py calibrated the alarm thresholds with model v1's scores
 FORMAT = "drift-reference-1"
+BASELINE_ALL = "reference"         # score-based signals against the whole reference (the experiment, v1)
+BASELINE_REAL = "reference_real"   # against its real recordings only (a model's own drift thresholds)
 
 
 def _ok(meta: pd.DataFrame) -> np.ndarray:
@@ -77,11 +86,27 @@ class Reference:
     info: dict
     ref_id: str = ""          # first 12 hex digits of sha256(reference.npz); set by load()
 
-    def model(self, clf, threshold: float, seed: int = 0) -> ReferenceModel:
+    @property
+    def real_rows(self) -> np.ndarray:
+        """Rows of the real recordings: build_reference() stores them first, then the known fakes."""
+        n_real = self.info.get("n_real")
+        if n_real is None or not 0 < int(n_real) <= len(self.utt_id):
+            raise ValueError(f"reference.json gives no usable number of real recordings (n_real {n_real!r})")
+        return np.arange(int(n_real))
+
+    def model(self, clf, threshold: float, seed: int = 0, score_baseline: str = BASELINE_ALL) -> ReferenceModel:
         """ReferenceModel for the served model: `clf` scores the reference embeddings and
-        `threshold` is that model's decision threshold (policy A)."""
+        `threshold` is that model's decision threshold (policy A). With score_baseline BASELINE_REAL the
+        score-based signals compare with the scores of the real recordings only; the embedding and audio
+        signals always use the whole reference."""
+        if score_baseline not in (BASELINE_ALL, BASELINE_REAL):
+            raise ValueError(f"unknown score baseline {score_baseline!r}")
         emb = self.embedding.astype(np.float32)
-        return ReferenceModel(emb, clf.decision_function(emb), self.stats, threshold=threshold, seed=seed)
+        rm = ReferenceModel(emb, clf.decision_function(emb), self.stats, threshold=threshold, seed=seed)
+        if score_baseline == BASELINE_REAL:
+            rm.scores = rm.scores[self.real_rows]            # used by score_ks
+            rm.pred_fake_rate = float((rm.scores >= threshold).mean())   # used by pred_fake_shift
+        return rm
 
     def alarm_thresholds(self, window: int) -> dict:
         return self.info["alarm"]["thresholds"][str(window)]

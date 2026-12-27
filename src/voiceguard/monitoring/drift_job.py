@@ -22,7 +22,8 @@ Three signals only look at embeddings and audio statistics, so their thresholds 
 The two score-based signals (score_ks, pred_fake_shift) of another model use the thresholds in that
 model's config.json (field drift_calibration, written by voiceguard.monitoring.drift_calibrate) when
 they were calibrated for this reference; without them the two are still recorded but cannot raise an
-alarm.
+alarm. With its own thresholds a model's score-based signals compare with the reference's real
+recordings only, as they were calibrated (see voiceguard.monitoring.reference, BASELINE_REAL).
 
 Window i uses seed i for the c2st signal, like the experiment's seed-0 streams, so replaying such a
 stream through the log gives the experiment's numbers.
@@ -52,7 +53,7 @@ import numpy as np
 from voiceguard.drift import SIGNALS, STAT_COLUMNS, ReferenceModel, alarm_events
 
 from .prediction_log import PredictionLog
-from .reference import Reference
+from .reference import BASELINE_REAL, Reference
 from .retention import delete_old_embeddings, retention_days
 
 SCORE_SIGNALS = {"score_ks", "pred_fake_shift"}
@@ -123,7 +124,7 @@ class Monitor:
 def score_calibration(cfg: dict, model_id: str, ref: Reference) -> dict | None:
     """window size -> score-based signal -> alarm threshold, from the model's config.json (`cfg`), or None
     if it has none for this reference at the model's decision threshold (a calibration for another
-    reference, threshold or set of windows is logged and not used)."""
+    reference, threshold or set of windows, or one against the whole reference, is logged and not used)."""
     cal = cfg.get(CALIBRATION_KEY)
     if cal is None:
         return None
@@ -131,6 +132,9 @@ def score_calibration(cfg: dict, model_id: str, ref: Reference) -> dict | None:
     thr = cal.get("thresholds") or {}
     if cal.get("reference_id") != ref.ref_id:
         why = f"for reference {cal.get('reference_id')}, not {ref.ref_id}"
+    elif cal.get("score_baseline") != BASELINE_REAL:
+        why = ("against the whole reference, by an older voiceguard.monitoring.drift_calibrate (run it again)"
+               if cal.get("score_baseline") is None else f"against score baseline {cal.get('score_baseline')!r}")
     elif cal.get("decision_threshold") != float(cfg["thresholds"][DECISION_THRESHOLD]):
         why = f"at decision threshold {cal.get('decision_threshold')}, not {cfg['thresholds'][DECISION_THRESHOLD]}"
     elif sorted(thr) != sorted(str(w) for w in windows) or any(set(thr[str(w)]) != SCORE_SIGNALS for w in windows):
@@ -180,13 +184,15 @@ def load_monitor(reference_path: str | Path, models_root: str | Path, model_id: 
     alarm = ref.info["alarm"]
     own = score_calibration(cfg, model_id, ref)
     if own is not None:
-        _logger.info("%s: %s use the alarm thresholds in its config.json", model_id, ", ".join(sorted(SCORE_SIGNALS)))
+        _logger.info("%s: %s use the alarm thresholds in its config.json, against the reference's real recordings",
+                     model_id, ", ".join(sorted(SCORE_SIGNALS)))
     elif alarm["calibrated_for_model"] != model_id:
         _logger.warning("alarm thresholds were calibrated for %s, not %s: %s cannot raise alarms until they are "
                         "calibrated for it (voiceguard.monitoring.drift_calibrate)",
                         alarm["calibrated_for_model"], model_id, ", ".join(sorted(SCORE_SIGNALS)))
-    return Monitor(model_id, ref.ref_id, ref.model(clf, threshold, seed=0),
-                   alarm_thresholds(ref.info, model_id, own), int(alarm["consecutive"]))
+    rm = ref.model(clf, threshold, seed=0, score_baseline=BASELINE_REAL) if own is not None \
+        else ref.model(clf, threshold, seed=0)
+    return Monitor(model_id, ref.ref_id, rm, alarm_thresholds(ref.info, model_id, own), int(alarm["consecutive"]))
 
 
 def run_once(log_path: str | Path, mon: Monitor) -> dict:

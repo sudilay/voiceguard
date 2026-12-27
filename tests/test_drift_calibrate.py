@@ -10,7 +10,7 @@ from sklearn.linear_model import LogisticRegression
 from voiceguard.drift import STAT_COLUMNS
 from voiceguard.monitoring.drift_calibrate import calibrate, calibration_pools, main, no_drift_stream
 from voiceguard.monitoring.drift_job import CALIBRATION_KEY, SCORE_SIGNALS
-from voiceguard.monitoring.reference import Reference, build_reference, known_fake_halves
+from voiceguard.monitoring.reference import BASELINE_REAL, Reference, build_reference, known_fake_halves
 from voiceguard.preprocess import PREPROCESS_VERSION
 
 DIM = 8
@@ -33,7 +33,7 @@ def k2(tmp_path):
     differ from real speech along dimension 0; drift_live is a little shifted, so its scores differ
     from the reference's."""
     rng = np.random.default_rng(0)
-    other = _meta(rng, [("drift_ref", 0, 960), ("drift_live", 0, 1910), ("lib_ref", 1, 30)], "ls")
+    other = _meta(rng, [("drift_ref", 0, 960), ("drift_live", 0, 2010), ("lib_ref", 1, 30)], "ls")
     other.loc[[5, 1000], "ok"] = False            # one drift_ref and one drift_live row K2 could not read
     asv = _meta(rng, [("asv_train", 1, 40), ("asv_calib", 1, 110), ("asv_calib", 0, 30), ("asv_val", 1, 110)], "LA_")
     path = tmp_path / "k2"
@@ -76,22 +76,23 @@ def models(tmp_path):
 
 
 def by_hand(k2, ref_path, models_root, model_id):
-    """The calibration written out step by step, with k4_drift.py's numbers: 20 streams (seeds 1000-1019)
-    of 2,000 requests, windows of 200 and 400, the 0.99 quantile."""
-    asv, other = (pd.read_csv(k2 / f"meta_{p}.csv") for p in ("asv", "other"))
-    emb = {p: np.load(k2 / f"emb_{p}_L4.npy").astype(np.float32) for p in ("asv", "other")}
+    """The calibration written out step by step: 20 streams (k4_drift.py's seeds 1000-1019) of 2,000 real
+    drift_live recordings, windows of 200 and 400, against the reference's 950 real recordings (its first
+    rows), the 0.99 quantile."""
+    other = pd.read_csv(k2 / "meta_other.csv")
+    emb = np.load(k2 / "emb_other_L4.npy").astype(np.float32)
     real = np.where(other.split.eq("drift_live") & other.ok)[0]
-    known = known_fake_halves(asv)[1]
     clf = joblib.load(models_root / model_id / "model.joblib")
     thr = json.loads((models_root / model_id / "config.json").read_text())["thresholds"]["policy_A_1pct_fpr_on_asv_calib"]
-    scores = np.r_[clf.decision_function(emb["other"][real]), clf.decision_function(emb["asv"][known])]
+    scores = clf.decision_function(emb[real])
     ref = Reference.load(ref_path)
-    ref_scores = clf.decision_function(ref.embedding.astype(np.float32))
+    assert ref.info["n_real"] == 950
+    ref_scores = clf.decision_function(ref.embedding[:950].astype(np.float32))
     out = {}
     for w in (200, 400):
         ks, shift = [], []
         for seed in range(1000, 1020):
-            s = scores[no_drift_stream(seed, len(real), len(known))]
+            s = scores[no_drift_stream(seed, len(real), 0, known_fake=0.0)]
             for start in range(0, 2000, w):
                 win = s[start:start + w]
                 cdf = lambda a, x: np.searchsorted(np.sort(a), x, side="right") / len(a)  # noqa: E731
@@ -132,17 +133,25 @@ def test_the_streams_are_the_experiments():
         assert hashlib.sha256(idx.astype(np.int64).tobytes()).hexdigest()[:16] == digest
 
 
+def test_a_stream_without_known_fakes_is_real_speech_only():
+    idx = no_drift_stream(1000, 2204, 0, known_fake=0.0)
+    assert len(idx) == 2000 and len(set(idx)) == 2000 and idx.min() >= 0 and idx.max() < 2204
+    assert (no_drift_stream(1000, 2204, 11148, known_fake=0.0) == idx).all()     # the fakes pool is not drawn
+
+
 def test_too_small_pools_are_refused():
     with pytest.raises(ValueError, match="1900 real"):
         no_drift_stream(1000, 1899, 500)
     with pytest.raises(ValueError, match="100 known fakes"):
         no_drift_stream(1000, 5000, 99)
+    with pytest.raises(ValueError, match="2000 real"):
+        no_drift_stream(1000, 1999, 0, known_fake=0.0)
 
 
 def test_pools_are_drift_live_and_the_second_half_of_the_known_fakes(k2, reference):
     asv, other = (pd.read_csv(k2 / f"meta_{p}.csv") for p in ("asv", "other"))
     real, known = calibration_pools(asv, other)
-    assert (other.split.values[real] == "drift_live").all() and len(real) == 1909 and 1000 not in real
+    assert (other.split.values[real] == "drift_live").all() and len(real) == 2009 and 1000 not in real
     first, second = known_fake_halves(asv)
     assert (known == second).all() and not set(first) & set(second)
     assert len(first) + len(second) == 220 and (asv.label.values[known] == 1).all()
@@ -157,7 +166,19 @@ def test_thresholds_are_the_quantile_over_the_no_drift_windows(k2, reference, mo
     assert_close(cal["thresholds"], expected)
     assert cal["reference_id"] == Reference.load(reference).ref_id
     assert cal["decision_threshold"] == 2.0
-    assert cal["pools"] == {"real": 1909, "known_fake": 110}
+    assert cal["pools"] == {"real": 2009}
+    assert cal["score_baseline"] == BASELINE_REAL
+
+
+def test_the_references_fakes_are_left_out(k2, reference, models):
+    """The fixture's 50 ASVspoof fakes in the reference score high: the whole reference's flagged share is
+    far above its real recordings', and only the latter is the baseline."""
+    clf = joblib.load(models / "v4" / "model.joblib")
+    ref = Reference.load(reference)
+    s = clf.decision_function(ref.embedding.astype(np.float32))
+    cal = calibrate(k2, reference, models, "v4")
+    assert cal["reference_real_pred_fake_rate"] == pytest.approx((s[:950] >= 2.0).mean())
+    assert (s >= 2.0).mean() > cal["reference_real_pred_fake_rate"] + 0.02
 
 
 def test_each_model_gets_its_own_thresholds(k2, reference, models):

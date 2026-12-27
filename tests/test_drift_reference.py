@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from voiceguard.drift import STAT_COLUMNS
-from voiceguard.monitoring.reference import Reference, build_reference, select_reference
+from voiceguard.monitoring.reference import BASELINE_REAL, Reference, build_reference, select_reference
 from voiceguard.preprocess import PREPROCESS_VERSION
 from voiceguard.splits import _stable_rank
 
@@ -112,6 +112,43 @@ def test_reference_scores_come_from_the_given_model(tmp_path, k2_dir, k4_report)
     rm = ref.model(FirstDim(), threshold=0.0)
     assert np.allclose(rm.scores, ref.embedding[:, 0].astype(np.float32))
     assert rm.pred_fake_rate == pytest.approx((ref.embedding[:, 0] >= 0).mean())
+
+
+def test_the_real_recordings_come_first(k2_dir, k4_report, metas):
+    """Reference.real_rows relies on build_reference storing the real recordings before the known fakes."""
+    asv, other = metas
+    ref = build_reference(k2_dir, k4_report)
+    real = set(other.utt_id[other.label.eq(0)])
+    assert ref.real_rows.tolist() == list(range(950))
+    assert all(u in real for u in ref.utt_id[ref.real_rows])
+    assert set(ref.utt_id[950:]) <= set(asv.utt_id[asv.label.eq(1)])
+
+
+def test_score_signals_can_compare_with_the_real_recordings_only(k2_dir, k4_report):
+    class FirstDim:
+        def decision_function(self, x):
+            return x[:, 0]
+
+    ref = build_reference(k2_dir, k4_report)
+    ref.embedding[950:, 0] = 5          # the known fakes score high
+    whole, real = ref.model(FirstDim(), threshold=1.0), ref.model(FirstDim(), threshold=1.0, score_baseline=BASELINE_REAL)
+    first = ref.embedding[:950, 0].astype(np.float32)
+    assert np.allclose(real.scores, first) and len(whole.scores) == 1000
+    assert real.pred_fake_rate == pytest.approx((first >= 1.0).mean())
+    assert whole.pred_fake_rate == pytest.approx(((first >= 1.0).sum() + 50) / 1000)
+    # the embedding and audio signals still use the whole reference
+    assert real.z_ref.shape == whole.z_ref.shape == (1000, real.z_ref.shape[1])
+    assert np.array_equal(real.stats, whole.stats) and real.novelty_cut == whole.novelty_cut
+    with pytest.raises(ValueError, match="score baseline"):
+        ref.model(FirstDim(), threshold=1.0, score_baseline="live")
+
+
+@pytest.mark.parametrize("n_real", [None, 0, 1001])
+def test_a_reference_without_a_usable_real_count_is_refused(k2_dir, k4_report, n_real):
+    ref = build_reference(k2_dir, k4_report)
+    ref.info.pop("n_real") if n_real is None else ref.info.update(n_real=n_real)
+    with pytest.raises(ValueError, match="n_real"):
+        ref.real_rows
 
 
 def test_dry_run_report_is_refused(k2_dir, tmp_path):
