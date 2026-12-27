@@ -74,11 +74,11 @@ docker compose up -d api drift exporter prometheus alertmanager grafana
 # http://localhost:9093  Alertmanager (alerts, silences)
 ```
 
-The dashboard has five parts: the firing alerts, the prediction API (status, requests, latency), the
+The dashboard has six parts: the firing alerts, the prediction API (status, requests, latency), the
 predictions of the served model (log counts, fake share), drift for one window size (monitored model and reference,
 windows, requests waiting, which signals are over their threshold, alarms, and each signal with its
-threshold over time), and the newest review (decision, what started it, EER, gap, share caught and false
-alarms per tool). A review without a gap is shown in a neutral color, not green: no gap on the check set
+threshold over time), the newest review (decision, what started it, EER, gap, share caught and false
+alarms per tool), and the served model with the newest approval (see "Retraining"). A review without a gap is shown in a neutral color, not green: no gap on the check set
 does not show that the model is good. Prometheus, Alertmanager, Grafana and the exporter listen on this
 machine only (127.0.0.1).
 
@@ -179,6 +179,34 @@ needs no image build. The check set's id is computed from its contents, so the s
 
 Tests: `tests/test_review.py`, `tests/test_exporter.py`.
 
+## Retraining
+
+A model is retrained only when a review found a gap, and served only after a human approved it. Every step
+is a command that runs when asked; none starts the next one.
+
+| Step | Command | What it does |
+|---|---|---|
+| 1. Train a candidate | `python -m voiceguard.monitoring.retrain --k2 data/voiceguard_embeddings_k2 --tools piper,kokoro --model-id v4` | v2's recipe (`experiments/interim/k5_combined.py`): ASVspoof 2019 train, the `lib_adapt` fakes of the given tools and real LibriSpeech recordings; thresholds from the calibration splits. Writes `models/v4/` in the format of `models/v2`, with the training data, voices and the cache's DVC md5 in `config.json`; never over an existing folder |
+| 2. Acceptance rules | `python -m voiceguard.monitoring.acceptance --k2 data/voiceguard_embeddings_k2 --candidate v4 --champion v1` | R1–R4 against the served model on the validation splits, each model at its own policy-B threshold; the result goes into the candidate's `config.json` |
+| 3. Review the candidate | `docker compose run --rm review --model v4 --trigger candidate` | the review on the check set (see "Review"), recorded in the log |
+| 4. Approve | `docker compose run --rm promote --model v4 --approved-by <name> --reason "..."` | checks that the acceptance rules passed against the served model and that the newest review of this model version used the current check set (a review with a gap needs `--despite-gap`), then records who approved it and why (table `promotions`) |
+| 5. Serve | `DEFAULT_MODEL=v4` in `.env`, then `docker compose up -d` | api, drift, exporter and review read it when they start |
+
+Steps 1 and 2 need the K2 embedding cache and run with the repository's Python environment (or in the
+`voiceguard-drift` image with the cache and `models/` mounted); they take about 15 s and 5 s. A rollback is
+`docker compose run --rm promote --model v1 --rollback --approved-by <name> --reason "..."`, then the old
+`DEFAULT_MODEL` in `.env` and `docker compose up -d`; it needs no checks, but only goes back to a model that
+was served before (or v1). `ServedModelNotApproved` fires when the API serves another model than the newest
+approval for 10 minutes, for example after `.env` was changed without one.
+
+After a new model is served, the two score-based drift signals have no thresholds for it, so `DriftBlind`
+fires for them until they are calibrated for that model. The review after a retraining only measures the
+voices the model was trained on (see "Review"). The API serves every model under `models/` on request
+(`?model=v4`) once it has restarted, also a candidate that is not approved; `DEFAULT_MODEL` is only the
+default.
+
+Tests: `tests/test_retrain.py`, `tests/test_acceptance.py`, `tests/test_promote.py`.
+
 ## Alerts
 
 Prometheus checks the rules in `monitoring/prometheus/alerts.yml` every 15 s and sends firing alerts to
@@ -197,6 +225,7 @@ under Alerting > Alert rules > Prometheus.
 | `ReviewNeeded` | the drift job raised an alarm after the newest review of the monitored model (or there is no review yet) | a review is recorded | look for TTS tools that are new since that review, add their fakes to the check set, run the review with `--trigger drift-alarm` |
 | `RetrainNeeded` | the newest review found a gap; one alert per tool | a newer review finds no gap, or another model is monitored | retrain; the new model is served only after the acceptance rules and a human approval |
 | `DriftBlind` | a drift signal has no alarm threshold for the monitored model, one alert per signal (`reason=no-thresholds`), or the API serves another model than the exporter monitors (`reason=other-model`) | thresholds exist for the model; the same `DEFAULT_MODEL` everywhere | calibrate the signal's thresholds for the new model; start every service with the `DEFAULT_MODEL` of `.env` |
+| `ServedModelNotApproved` | the API serves another model than the newest approval (table `promotions`; before any approval: v1), for 10 minutes | the approved model is served, or an approval for the served one is recorded | after an approval: set `DEFAULT_MODEL` in `.env` and run `docker compose up -d`; otherwise record the approval (`promote`) or set `.env` back |
 | `ServiceDown` | Prometheus cannot scrape `api`, `exporter` or `alertmanager` for 2 minutes | it answers again | `docker compose ps`, `docker compose logs <service>` |
 | `PredictionLogUnreadable` | the exporter cannot open the prediction log for 2 minutes | the log is readable | `docker compose logs exporter` |
 | `DriftJobStuck` | a full window of requests (200 or 400) has waited for 10 minutes | the job writes the window | `docker compose logs drift` |
