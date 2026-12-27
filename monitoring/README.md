@@ -274,3 +274,46 @@ The rules have unit tests (`monitoring/prometheus/alerts_test.yml`), run with th
 docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" -w /rules --entrypoint promtool \
     prom/prometheus:v3.17.0 test rules alerts_test.yml
 ```
+
+## Known issues and open items
+
+Found in the end-to-end simulation (2026-12-27: v1 served, a drift alarm, a retraining, the retrained model
+served, a rollback) and by comparing this branch with `main` at 88d60fa. Each stays open until the team
+decides; remove an item once it is settled.
+
+Monitoring and retraining:
+
+- **No step renews the drift reference after a retraining.** The reference holds no TTS, so with the retrained
+  model served the drift alarms keep firing on the same traffic (in the simulation `ReviewNeeded` came back
+  456 requests after the switch). Until it is decided who renews the reference, when and with which
+  recordings, silence the alert (see "Alerts").
+- **The retrained model's score-based signals assume that normal traffic has no old-type (ASVspoof) fakes.**
+  With 5 % of them in the traffic its `pred_fake_shift` alarmed in every offline stream: a real change of the
+  traffic, but no reason to retrain.
+- **At its decision threshold (policy A) v2 catches about a quarter of the Piper and Kokoro fakes**
+  (simulation: 26.0 % and 24.7 %; `lib_test` voices it has not seen: Piper 1.1 %, Kokoro 38.9 %), while its
+  EER on them is about 5. The review decides on the EER, so it finds no gap. On In-the-Wild v2 catches 34.1 %
+  against v1's 65.1 % (false alarms 5.1 % against 19.8 %); the acceptance rules R1–R4 do not look at this.
+  The threshold is the model owner's choice.
+- **v1's `pred_fake_shift` alarm on TTS comes from a drop:** v1 lets the TTS fakes through and flags 10 % of
+  real speech, so the flagged share falls. The alarm comes in time, from the other direction.
+- **The prediction log file does not shrink** after old embeddings are deleted; nothing runs `VACUUM`.
+- After a retraining the review is not independent: see "Review".
+
+After merging `main` (88d60fa):
+
+- **Several API replicas behind Nginx:** Prometheus scrapes `api:8000`, which Docker's DNS resolves to one
+  replica at a time, so the API metrics jump between replicas; it needs one target per replica (e.g.
+  `dns_sd_configs`). The replicas share the SQLite prediction log; a write waits up to 5 s for the lock
+  (`prediction_log.py`), not tested under load.
+- **`MODEL_SOURCE=mlflow`:** the API serves the MLflow `@champion`, which wins over `DEFAULT_MODEL`
+  (`services/api/app/detector.py`), but the drift job, the exporter, review and promote read `models/` and
+  `DEFAULT_MODEL`. They may then monitor and approve a model that is not the one served, and there are two
+  records of approvals (MLflow aliases and the `promotions` table).
+- **Canary (`CANARY_MODEL`):** part of the traffic is served by a model that promote never approved, and
+  `ServedModelNotApproved` only looks at the default model. The drift job skips those requests, as it follows
+  the default model only.
+- **`POST /v1/admin/reload`** changes the served model without a restart; the drift job and the exporter read
+  the model when they start, so restart them after a reload.
+- **The API serves every model under `models/`** (`?model=`), approved or not, and port 8000 (now Nginx)
+  listens on every interface.
