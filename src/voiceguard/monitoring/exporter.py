@@ -9,7 +9,7 @@ hold:
   among each model's most recent predictions;
 - the drift job, for the monitored model and reference: the newest window's five signals, their
   alarm thresholds and whether each was over its threshold, windows and alarms so far, when the job
-  last wrote a window, and how many requests wait for the next window;
+  last wrote a window and raised an alarm, and how many requests wait for the next window;
 - the reviews (voiceguard.monitoring.review) of the monitored model: how many, and for the newest one
   its EER, share caught and false alarms per tool, which TTS tools are a gap, and whether it asks for a
   retraining. A review row that cannot be read is logged and left out; the other metrics stay.
@@ -147,12 +147,18 @@ class LogCollector:
                                  "When the drift job wrote the newest window (Unix seconds)", labels=["window_size"])
         pending = GaugeMetricFamily("voiceguard_drift_pending_requests",
                                     "Logged requests the drift job has not put in a window yet", labels=["window_size"])
+        last_alarm = GaugeMetricFamily("voiceguard_drift_last_alarm_timestamp_seconds",
+                                       "When the drift job raised its newest alarm (Unix seconds; absent: no alarm yet)",
+                                       labels=["window_size"])
         key = (self.model_id, self.reference_id)
-        alarm_counts = {}
+        alarm_counts, newest_alarm = {}, {}
         if have_alarms:
             alarm_counts = {(w, s): c for w, s, c in con.execute(
                 "SELECT window_size, signal, COUNT(*) FROM drift_alarms WHERE model_id = ? AND reference_id = ? "
                 "GROUP BY window_size, signal", key)}
+            newest_alarm = dict(con.execute(
+                "SELECT window_size, MAX(raised_at) FROM drift_alarms WHERE model_id = ? AND reference_id = ? "
+                "GROUP BY window_size", key).fetchall())
         for w in sorted(self.thresholds):
             size = str(w)
             newest = None
@@ -172,10 +178,12 @@ class LogCollector:
                     signal.add_metric([size, s], v)
                     over.add_metric([size, s], int(s in over_set))
                 last.add_metric([size], _seconds(newest[2]))
+            if w in newest_alarm:
+                last_alarm.add_metric([size], _seconds(newest_alarm[w]))
             if have_requests:
                 after = 0 if newest is None else newest[1]
                 pending.add_metric([size], con.execute(requests_sql("COUNT(*)"), (self.model_id, after)).fetchone()[0])
-        return [signal, threshold, over, windows, alarms, last, pending]
+        return [signal, threshold, over, windows, alarms, last, pending, last_alarm]
 
     def _review_metrics(self, con: sqlite3.Connection | None) -> list:
         m = self.model_id

@@ -35,6 +35,7 @@ def test_before_the_drift_job_runs(tmp_path):
     for w in ("20", "40"):
         assert value(r, "voiceguard_drift_pending_requests", window_size=w) == 30
         assert value(r, "voiceguard_drift_windows_total", window_size=w) == 0
+        assert value(r, "voiceguard_drift_last_alarm_timestamp_seconds", window_size=w) is None
         for s in SIGNALS:
             assert value(r, "voiceguard_drift_alarms_total", window_size=w, signal=s) == 0
             assert value(r, "voiceguard_drift_signal", window_size=w, signal=s) is None
@@ -68,9 +69,37 @@ def test_matches_what_the_drift_job_wrote(tmp_path, models):
         for s in SIGNALS:
             n = sum(a["window_size"] == int(w) and a["signal"] == s for a in alarms)
             assert value(r, "voiceguard_drift_alarms_total", window_size=w, signal=s) == n
+        times = [a["raised_at"] for a in alarms if a["window_size"] == int(w)]
+        newest_alarm = datetime.fromisoformat(max(times)).timestamp() if times else None
+        assert value(r, "voiceguard_drift_last_alarm_timestamp_seconds", window_size=w) == newest_alarm
     t.write(30)                          # new requests show up as pending before the job's next run
     assert value(scrape(db, ref), "voiceguard_drift_pending_requests", window_size="20") == \
         summary["windows"][20]["pending_requests"] + 30
+
+
+def test_newest_alarm_time_of_the_monitored_model_and_reference(tmp_path, models):
+    import sqlite3
+
+    ref, db = make_reference(tmp_path / "ref"), tmp_path / "log.db"
+    Traffic(db).write(5)
+    run_once(db, load_monitor(ref, models, "v1"))        # creates the drift tables
+    ref_id = Reference.load(ref).ref_id
+    con = sqlite3.connect(db)
+    with con:
+        for raised_at, model_id, reference_id, size, index in [
+                ("2030-01-01T00:00:00+00:00", "v1", ref_id, 20, 1),
+                ("2030-01-03T00:00:00+00:00", "v1", ref_id, 20, 3),      # the newest of v1 and this reference
+                ("2030-01-02T00:00:00+00:00", "v1", ref_id, 20, 2),      # written last, raised earlier
+                ("2031-01-01T00:00:00+00:00", "v2", ref_id, 20, 1),      # another model
+                ("2031-01-01T00:00:00+00:00", "v1", "other", 40, 1)]:    # another reference
+            con.execute("INSERT INTO drift_alarms (raised_at, model_id, reference_id, window_size, signal, window_index, "
+                        "n_requests, last_ts, value, threshold) VALUES (?, ?, ?, ?, 'stats_psi', ?, 0, ?, 1.0, 0.5)",
+                        (raised_at, model_id, reference_id, size, index, raised_at))
+    con.close()
+    r = scrape(db, ref)
+    assert value(r, "voiceguard_drift_last_alarm_timestamp_seconds", window_size="20") == \
+        datetime.fromisoformat("2030-01-03T00:00:00+00:00").timestamp()
+    assert value(r, "voiceguard_drift_last_alarm_timestamp_seconds", window_size="40") is None
 
 
 def test_no_threshold_for_signals_that_cannot_alarm(tmp_path, models):

@@ -1,9 +1,19 @@
-# Prometheus (Compose service `prometheus`): scrapes the two metric endpoints every 15 s.
+# Prometheus (Compose service `prometheus`): scrapes the metric endpoints every 15 s, checks the alerting
+# rules (alerts.yml) every 15 s and sends firing alerts to Alertmanager.
 #   api       GET api:8000/metrics       the running service (voiceguard.monitoring.api_metrics)
-#   exporter  GET exporter:9105/metrics  prediction log and drift job (voiceguard.monitoring.exporter)
+#   exporter  GET exporter:9105/metrics  prediction log, drift job and reviews (voiceguard.monitoring.exporter)
+#   alertmanager  GET alertmanager:9093/metrics  only so that `up` (and the ServiceDown alert) covers it
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   - job_name: api
@@ -13,3 +23,7 @@ scrape_configs:
   - job_name: exporter
     static_configs:
       - targets: ["exporter:9105"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]

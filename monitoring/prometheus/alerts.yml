@@ -1,0 +1,134 @@
+# Alerting rules, loaded by the Compose service `prometheus`; firing alerts go to `alertmanager`.
+# An alert tells the team. It does not start a review or a retraining by itself: a review gives the
+# same answer until the model or the check set changes (monitoring/README.md, "Review").
+# Unit tests: alerts_test.yml (promtool test rules, see monitoring/README.md).
+groups:
+  - name: voiceguard-loop
+    rules:
+      # A drift alarm newer than the newest review of the monitored model (or no review yet).
+      # Clears when a review is recorded.
+      - alert: ReviewNeeded
+        expr: |
+          (
+            max by (job, instance) (voiceguard_drift_last_alarm_timestamp_seconds)
+              > on (job, instance)
+            (
+              max by (job, instance) (voiceguard_review_last_timestamp_seconds)
+                or
+              max by (job, instance) (voiceguard_log_up) * 0
+            )
+          )
+          + on (job, instance) group_left (model_id) (0 * voiceguard_drift_monitor_info)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Drift alarm since the last review of {{ $labels.model_id }}"
+          description: >-
+            The drift job raised an alarm at {{ $value | humanizeTimestamp }}, after the newest review of
+            {{ $labels.model_id }}. Look for TTS tools that are new since that review, add their fakes to the
+            check set, then run: docker compose run --rm review --trigger drift-alarm. The alert clears when
+            the review is recorded.
+
+      # One alert per tool the newest review found a gap on. Clears when a newer review finds no gap,
+      # or when another model is monitored.
+      - alert: RetrainNeeded
+        expr: voiceguard_review_gap == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Review of {{ $labels.model_id }} found a gap on {{ $labels.tool }}"
+          description: >-
+            In the newest review of {{ $labels.model_id }}, the EER on {{ $labels.tool }} fakes is at least
+            10 points worse than on the old-type fakes. Retrain; a new model is served only after the
+            acceptance rules and a human approval.
+
+      # A drift signal cannot raise an alarm: it has no threshold for the monitored model (the two score-based
+      # signals are calibrated for one model). One alert per signal; the other signals still raise alarms ...
+      - alert: DriftBlind
+        expr: |
+          count by (job, instance, signal) (
+            voiceguard_drift_alarms_total
+              unless on (job, instance, window_size, signal)
+            voiceguard_drift_threshold
+          )
+          * on (job, instance) group_left (model_id, calibrated_for_model) voiceguard_drift_monitor_info
+        labels:
+          severity: warning
+          reason: no-thresholds
+        annotations:
+          summary: "Drift signal {{ $labels.signal }} cannot raise alarms for {{ $labels.model_id }}"
+          description: >-
+            The alarm threshold of {{ $labels.signal }} is calibrated for {{ $labels.calibrated_for_model }},
+            not for {{ $labels.model_id }}: the signal is recorded but raises no alarm until a threshold is
+            calibrated for this model. The other signals still raise alarms.
+
+      # ... or it monitors another model than the one the API serves by default.
+      - alert: DriftBlind
+        expr: |
+          (
+            voiceguard_api_info
+              unless on (default_model)
+            label_replace(voiceguard_drift_monitor_info, "default_model", "$1", "model_id", "(.*)")
+          )
+          and on () (up{job="exporter"} == 1)
+        labels:
+          severity: warning
+          reason: other-model
+        annotations:
+          summary: "The API serves {{ $labels.default_model }}, drift monitors another model"
+          description: >-
+            The API serves {{ $labels.default_model }} by default, but the exporter (and so the drift job)
+            monitors another model. Start them with the same DEFAULT_MODEL.
+
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} does not answer"
+          description: "Prometheus cannot scrape {{ $labels.instance }}. Check: docker compose ps, docker compose logs {{ $labels.job }}."
+
+      - alert: PredictionLogUnreadable
+        expr: voiceguard_log_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The exporter cannot read the prediction log"
+          description: "The exporter answers but cannot open the prediction log. Check: docker compose logs exporter."
+
+      # The job writes a window on its next run (every 30 s) once a window's worth of requests is logged.
+      # Window sizes as in the drift job: 200 and 400.
+      - alert: DriftJobStuck
+        expr: |
+          voiceguard_drift_pending_requests{window_size="200"} >= 200
+            or
+          voiceguard_drift_pending_requests{window_size="400"} >= 400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No drift window written for 10 minutes ({{ $labels.window_size }} requests)"
+          description: >-
+            {{ $value }} logged requests have waited for a window of {{ $labels.window_size }} for 10 minutes.
+            Check: docker compose logs drift.
+
+      # The API returned predictions, but the prediction log got no new row: the log hook may be failing.
+      - alert: PredictionsNotLogged
+        expr: |
+          sum by (job) (increase(voiceguard_api_predictions_total[10m])) > 0
+            and on ()
+          (
+            (time() - max(voiceguard_log_last_prediction_timestamp_seconds) > 600)
+              or on ()
+            (absent(voiceguard_log_last_prediction_timestamp_seconds) and on () (max(voiceguard_log_up) == 1))
+          )
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Predictions are not written to the prediction log"
+          description: >-
+            The API returned predictions in the last 10 minutes, but the prediction log has no row from
+            that time. Check: docker compose logs api.

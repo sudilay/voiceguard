@@ -79,21 +79,41 @@ services:
     mem_limit: 512m
 
   # Prometheus: scrapes api:8000/metrics and exporter:9105/metrics every 15 s (monitoring/prometheus/prometheus.yml)
-  # and keeps the series for 30 days. http://localhost:9090
+  # and keeps the series for 30 days; checks the alerting rules (monitoring/prometheus/alerts.yml) and sends firing
+  # alerts to alertmanager. http://localhost:9090
   prometheus:
     image: prom/prometheus:v3.17.0
+    depends_on:
+      - alertmanager
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
               "--storage.tsdb.retention.time=30d"]
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     mem_limit: 512m
     restart: unless-stopped
 
+  # Alertmanager: groups the alerts Prometheus fires and keeps silences (monitoring/alertmanager/alertmanager.yml).
+  # An alert tells the team; it does not start a review or a retraining. No channel is connected yet.
+  # http://localhost:9093
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager   # silences survive a restart
+    mem_limit: 128m
+    restart: unless-stopped
+
   # Grafana: the VoiceGuard dashboard (monitoring/grafana/dashboards), provisioned with the Prometheus datasource.
-  # http://localhost:3000 opens it without login (read-only); admin login: admin / GRAFANA_ADMIN_PASSWORD.
+  # http://localhost:3000/d/voiceguard opens it without login (read-only); admin login: admin / GRAFANA_ADMIN_PASSWORD.
+  # No home dashboard setting: Grafana would keep the copy it read at start, while the provisioned dashboard
+  # follows the file within 30 s.
   grafana:
     image: grafana/grafana:13.4.1
     depends_on:
@@ -102,7 +122,6 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/voiceguard.json
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
@@ -164,4 +183,5 @@ volumes:
   mlflow_data:
   prediction_log:
   prometheus_data:
+  alertmanager_data:
   grafana_data:
