@@ -12,6 +12,13 @@
   "policy_B_strictest_of_asv_and_lib_calib": 8.50944554191815
  },
  "trained_on": "v2 data (26796) + 1710 Speech Accent Archive speakers (80%, fold0 held out)",
+ "data_version": {
+  "dvc_manifest_md5": "629f130872f972e87a3d683ea5806ee9",
+  "dvc_embeddings_k2_md5": "39664f5bf9331d2db883857512dce649.dir",
+  "dvc_audio_k1_md5": "ca5554672e3e753a838954555f0a13ae.dir",
+  "validation_report_md5": "df76953924cbc62c8612cb51aa4748ff",
+  "splits": ["asv_train", "lib_adapt", "saa_val", "saa_test_oof", "asv_calib", "lib_calib"]
+ },
  "held_out_saa_fold": "fold0",
  "sklearn_version": "1.6.1"
 }

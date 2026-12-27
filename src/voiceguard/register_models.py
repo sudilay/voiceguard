@@ -15,6 +15,8 @@ from pathlib import Path
 import mlflow
 from mlflow.tracking import MlflowClient
 
+from voiceguard.data_version import read_dvc_data_version
+
 REGISTERED_MODEL_NAME = "voiceguard-detector"
 EXPERIMENT_NAME = "voiceguard-models"
 
@@ -53,14 +55,18 @@ def _flatten_params(data: dict, prefix: str = "") -> dict[str, str]:
     return out
 
 
-def _log_model_dir(run_name: str, model_dir: Path, role: str) -> str:
+def _log_model_dir(run_name: str, model_dir: Path, role: str, repo_root: Path | None = None) -> str:
     cfg = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
     metrics_file = model_dir / "metrics.json"
     metrics_raw = json.loads(metrics_file.read_text(encoding="utf-8")) if metrics_file.exists() else {}
+    data_ver = cfg.get("data_version") or (read_dvc_data_version(repo_root) if repo_root else {})
 
     with mlflow.start_run(run_name=run_name) as run:
         mlflow.set_tag("role", role)
         mlflow.set_tag("model_dir", str(model_dir).replace("\\", "/"))
+        for k, v in data_ver.items():
+            if isinstance(v, str):
+                mlflow.set_tag(f"data.{k}", v)
         mlflow.log_params(_flatten_params(cfg))
         if metrics_raw:
             mlflow.log_metrics(_flatten_metrics(metrics_raw))
@@ -93,7 +99,7 @@ def register_all(tracking_uri: str, models_root: Path) -> None:
             continue
         except Exception:
             pass
-        run_id = _log_model_dir(run_name=name, model_dir=model_dir, role=alias)
+        run_id = _log_model_dir(run_name=name, model_dir=model_dir, role=alias, repo_root=models_root)
         mv = client.create_model_version(
             name=REGISTERED_MODEL_NAME,
             source=f"runs:/{run_id}/model",
@@ -115,7 +121,7 @@ def register_all(tracking_uri: str, models_root: Path) -> None:
         if existing_runs:
             print(f"Already logged ablation run {name} (run_id={existing_runs[0].info.run_id})")
             continue
-        run_id = _log_model_dir(run_name=name, model_dir=model_dir, role="ablation_study")
+        run_id = _log_model_dir(run_name=name, model_dir=model_dir, role="ablation_study", repo_root=models_root)
         print(f"Logged ablation run {name} (run_id={run_id})")
 
 

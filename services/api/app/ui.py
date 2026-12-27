@@ -65,6 +65,8 @@ footer { display: none !important; }
 .vg-name { font-weight: 550; font-size: 14px; }
 .vg-pill { justify-self: end; font-size: 13px; font-weight: 550; padding: 3px 10px; border-radius: 999px; }
 .vg-pill.vg-real { background: #ecfdf5; } .vg-pill.vg-fake { background: #fef2f2; } .vg-pill.vg-uncertain { background: #fffbeb; }
+.vg-notice { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fffbeb;
+             border: 1px solid #fde68a; color: #92400e; font-size: 13px; line-height: 1.4; }
 .vg-msg { color: #6b7280; font-size: 14px; }
 @media (max-width: 480px) {
   .gradio-container { padding-top: 24px !important; }
@@ -87,9 +89,11 @@ def _meter(p) -> str:
 
 
 def _single(p, a) -> str:
+    notice = (f'<div class="vg-notice">{html.escape(p.notice)}</div>'
+              if getattr(p, "notice", None) else "")
     return (f'<div class="vg-result"><div class="vg-verdict vg-{p.decision}">{LABEL[p.decision]}</div>'
             f'<div class="vg-sub">{UI_MODELS[p.model_id]} model · {a.duration_s:.1f} s clip</div>'
-            f'{_meter(p)}<div class="vg-scale"><span>Real</span><span>AI</span></div></div>')
+            f'{_meter(p)}<div class="vg-scale"><span>Real</span><span>AI</span></div>{notice}</div>')
 
 
 def _compare(preds) -> str:
@@ -97,7 +101,11 @@ def _compare(preds) -> str:
         f'<div class="vg-row"><div class="vg-name">{UI_MODELS[p.model_id]}</div>{_meter(p)}'
         f'<div class="vg-pill vg-{p.decision}">{LABEL[p.decision]}</div></div>'
         for p in preds)
-    return f'<div class="vg-result">{rows}</div>'
+    has_uncertain = any(p.decision == "uncertain" for p in preds)
+    notice = ('<div class="vg-notice">One or more models returned a borderline score near the '
+              'decision threshold; treat uncertain results with caution and verify independently.</div>'
+              if has_uncertain else "")
+    return f'<div class="vg-result">{rows}{notice}</div>'
 
 
 def _message(text: str) -> str:

@@ -34,6 +34,8 @@ def main():
     ap.add_argument("-c", type=int, default=1, help="concurrent clients")
     ap.add_argument("--file", help="audio file to send instead of the synthetic 4-s clip")
     ap.add_argument("--warmup", type=int, default=3)
+    ap.add_argument("--replicas", type=int, default=1, help="number of API replicas (recorded in JSON output)")
+    ap.add_argument("--out", help="optional path to save JSON benchmark results")
     a = ap.parse_args()
 
     data = open(a.file, "rb").read() if a.file else synthetic_clip()
@@ -55,12 +57,19 @@ def main():
     e2e = np.array([r[0] for r in res])
     model = np.array([r[1] for r in res])
     out = {
+        "replicas": a.replicas,
         "requests": a.n, "concurrency": a.c,
         "end_to_end_ms": {"median": round(float(np.median(e2e)), 1), "p95": round(float(np.percentile(e2e, 95)), 1)},
         "model_ms": {"median": round(float(np.median(model)), 1), "p95": round(float(np.percentile(model, 95)), 1)},
         "throughput_rps": round(a.n / wall, 2),
     }
-    print(json.dumps(out, indent=2))
+    text = json.dumps(out, indent=2)
+    print(text)
+    if a.out:
+        from pathlib import Path
+        p = Path(a.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,21 @@
 services:
-  # Prediction service + web demo (services/api). Independent of MinIO/MLflow: it loads models from models/.
+  # Reverse proxy / load balancer on :8000. Supports horizontal scaling:
+  #   docker compose up --build --scale api=2
+  #   docker compose up --build --scale api=4
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: voiceguard-nginx
+    depends_on:
+      - api
+    ports:
+      - "8000:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
+
+  # Prediction service + web demo (services/api). Scale with: docker compose up --scale api=N
+  # By default loads models from models/ (MODEL_SOURCE=local).
+  # Set MODEL_SOURCE=mlflow to fetch @champion/@candidate from the MLflow Model Registry.
   # models/ is mounted read-only into api, drift and review (over the copy in their images), so a new model
   # needs no image build; a service reads it when it starts, e.g. on `docker compose up -d` after DEFAULT_MODEL
   # in .env changed.
@@ -8,11 +24,22 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     image: voiceguard-api
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
     environment:
+      MODEL_SOURCE: ${MODEL_SOURCE:-local}
       DEFAULT_MODEL: ${DEFAULT_MODEL:-v1}   # set in .env (see .env.example): v2 there + docker compose up -d -> v2 is the default (rollback: set it back)
-      UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      AWS_DEFAULT_REGION: us-east-1
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      UNCERTAIN_MARGIN: ${UNCERTAIN_MARGIN:-0}         # >0 enables borderline "uncertain" band + UX notice
+      SHADOW_MODEL: ${SHADOW_MODEL:-}                  # optional TiP shadow model (e.g. v2); logged, hidden from caller
+      CANARY_MODEL: ${CANARY_MODEL:-}                  # optional TiP canary model (e.g. v2)
+      CANARY_TRAFFIC_PCT: ${CANARY_TRAFFIC_PCT:-0}     # % of default traffic routed to CANARY_MODEL (0-100)
+      TORCH_THREADS: ${TORCH_THREADS:-2}
       PREDICTION_LOG_PATH: /data/predictions.db   # prediction log (SQLite) read by monitoring
     volumes:
       - prediction_log:/data   # keeps the log when the container is recreated

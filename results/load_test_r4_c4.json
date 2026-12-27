@@ -1,0 +1,14 @@
+{
+  "replicas": 4,
+  "requests": 80,
+  "concurrency": 4,
+  "end_to_end_ms": {
+    "median": 783.3,
+    "p95": 1713.2
+  },
+  "model_ms": {
+    "median": 591.2,
+    "p95": 756.1
+  },
+  "throughput_rps": 4.19
+}
