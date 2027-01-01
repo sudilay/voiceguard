@@ -37,10 +37,48 @@ jobs:
         env:
           VOICEGUARD_NO_AUTOLOAD: "1"
         run: |
-          pytest -v tests/ services/api/tests/
+          pytest -v tests/ services/api/tests/ services/demo/tests/
 
       - name: Validate Docker Compose configuration
         run: docker compose config --quiet
+
+  demo-windows:
+    name: Demo page on Windows (real models, Chrome)
+    runs-on: windows-latest
+    if: github.event_name != 'push'   # slow: installs PyTorch and downloads wav2vec2-base
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/api/requirements.txt
+      - name: Install
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r services/api/requirements.txt mlflow playwright pytest
+          pip install -e .
+      - name: Page server tests
+        run: pytest -q services/demo/tests
+      - name: Start MLflow, the API and the page, then click through the page
+        run: |
+          wait_for() { for _ in $(seq 180); do curl -sf -o /dev/null "$1" && return; sleep 1; done; echo "$1 did not start"; tail -n 50 *.log; exit 1; }
+          mlflow server --host 127.0.0.1 --port 5000 --workers 1 --backend-store-uri sqlite:///mlflow.db > mlflow.log 2>&1 &
+          wait_for http://127.0.0.1:5000/health
+          python -m voiceguard.register_models --tracking-uri "$MLFLOW_TRACKING_URI" --root .
+          MODEL_SOURCE=mlflow MLFLOW_STRICT=1 python -m uvicorn app.main:app --app-dir services/api --port 8000 > api.log 2>&1 &
+          python services/demo/server.py > page.log 2>&1 &
+          wait_for http://127.0.0.1:8000/healthz
+          wait_for http://127.0.0.1:8080/features
+          curl -s http://127.0.0.1:8080/features
+          python services/demo/tests/browser_check.py || { tail -n 50 api.log page.log; exit 1; }
 
   docker-build:
     name: Docker image build check

@@ -1,0 +1,188 @@
+{
+ "pairs": [
+  {
+   "sentence": "And Emil mowed his way slowly down toward the cherry trees.",
+   "clip": [
+    {
+     "file": "pair1a.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 237. A volunteer reading an audiobook.",
+     "id": "237-134500-0014"
+    },
+    {
+     "file": "pair1b.wav",
+     "ai": true,
+     "source": "Kokoro text-to-speech, voice Bella. Made by our team.",
+     "id": "kokoro_af_bella_237-134500-0014"
+    }
+   ]
+  },
+  {
+   "sentence": "Ursus was satisfied with the applause of Southwark, but by no means astonished.",
+   "clip": [
+    {
+     "file": "pair2a.wav",
+     "ai": true,
+     "source": "Piper text-to-speech, voice Alan. Made by our team.",
+     "id": "piper_en_GB-alan-medium_5895-34629-0022"
+    },
+    {
+     "file": "pair2b.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 5895. A volunteer reading an audiobook.",
+     "id": "5895-34629-0022"
+    }
+   ]
+  },
+  {
+   "sentence": "German wines are of lighter character and are generally termed Rhein wines.",
+   "clip": [
+    {
+     "file": "pair3a.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 652. A volunteer reading an audiobook.",
+     "id": "652-130737-0006"
+    },
+    {
+     "file": "pair3b.wav",
+     "ai": true,
+     "source": "Kokoro text-to-speech, voice Bella. Made by our team.",
+     "id": "kokoro_af_bella_652-130737-0006"
+    }
+   ]
+  },
+  {
+   "sentence": "He eats and sleeps very steadily, replied the new king.",
+   "clip": [
+    {
+     "file": "pair4a.wav",
+     "ai": true,
+     "source": "Kokoro text-to-speech, voice Bella. Made by our team.",
+     "id": "kokoro_af_bella_1272-135031-0007"
+    },
+    {
+     "file": "pair4b.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 1272. A volunteer reading an audiobook.",
+     "id": "1272-135031-0007"
+    }
+   ]
+  },
+  {
+   "sentence": "Each day has its own great grief or its little care.",
+   "clip": [
+    {
+     "file": "pair5a.wav",
+     "ai": true,
+     "source": "Kokoro text-to-speech, voice Emma. Made by our team.",
+     "id": "kokoro_bf_emma_4507-16021-0046"
+    },
+    {
+     "file": "pair5b.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 4507. A volunteer reading an audiobook.",
+     "id": "4507-16021-0046"
+    }
+   ]
+  },
+  {
+   "sentence": "This was a formidable array of advantages; slavery was playing with loaded dice.",
+   "clip": [
+    {
+     "file": "pair6a.wav",
+     "ai": false,
+     "source": "LibriSpeech, reader 7729. A volunteer reading an audiobook.",
+     "id": "7729-102255-0005"
+    },
+    {
+     "file": "pair6b.wav",
+     "ai": true,
+     "source": "Piper text-to-speech, voice Ryan. Made by our team.",
+     "id": "piper_en_US-ryan-high_7729-102255-0005"
+    }
+   ]
+  }
+ ],
+ "singles": [
+  {
+   "file": "real1.wav",
+   "name": "Reader 3528",
+   "ai": false,
+   "source": "LibriSpeech, reader 3528. A volunteer reading an audiobook.",
+   "sentence": "Nothing can be heard at the bottom of the garden, really.",
+   "id": "3528-168669-0027"
+  },
+  {
+   "file": "real2.wav",
+   "name": "Reader 5442",
+   "ai": false,
+   "source": "LibriSpeech, reader 5442. A volunteer reading an audiobook.",
+   "sentence": "And she threw back her veil and going hurriedly to the toilet mechanically surveyed herself in the glass.",
+   "id": "5442-32873-0010"
+  },
+  {
+   "file": "real3.wav",
+   "name": "Reader 7975",
+   "ai": false,
+   "source": "LibriSpeech, reader 7975. A volunteer reading an audiobook.",
+   "sentence": "I think he'll be rather tough meat for breakfast, I replied. He might be all right.",
+   "id": "7975-280063-0005"
+  },
+  {
+   "file": "real4.wav",
+   "name": "Reader 5849",
+   "ai": false,
+   "source": "LibriSpeech, reader 5849. A volunteer reading an audiobook.",
+   "sentence": "And will he wait until it has ended? He has promised to do so.",
+   "id": "5849-50873-0010"
+  },
+  {
+   "file": "real5.wav",
+   "name": "Reader 3997",
+   "ai": false,
+   "source": "LibriSpeech, reader 3997. A volunteer reading an audiobook.",
+   "sentence": "Honestly, do you care for me a little? A great deal.",
+   "id": "3997-180297-0009"
+  },
+  {
+   "file": "real6.wav",
+   "name": "Reader 533",
+   "ai": false,
+   "source": "LibriSpeech, reader 533. A volunteer reading an audiobook.",
+   "sentence": "No, I'd rather be like myself, bad as I am.",
+   "id": "533-131564-0006"
+  },
+  {
+   "file": "ai1.wav",
+   "name": "Kokoro, Bella",
+   "ai": true,
+   "source": "Kokoro text-to-speech, voice Bella. Made by our team.",
+   "sentence": "At the emerald city where our princess ozma lives green is the popular color.",
+   "id": "kokoro_af_bella_1284-1180-0031"
+  },
+  {
+   "file": "ai2.wav",
+   "name": "Kokoro, Emma",
+   "ai": true,
+   "source": "Kokoro text-to-speech, voice Emma. Made by our team.",
+   "sentence": "I can distinguish the eye of the ichthyosaurus glowing like a red hot coal and as large as a man's head.",
+   "id": "kokoro_bf_emma_260-123286-0027"
+  },
+  {
+   "file": "ai3.wav",
+   "name": "Piper, Alan",
+   "ai": true,
+   "source": "Piper text-to-speech, voice Alan. Made by our team.",
+   "sentence": "Well, I'm going as an engineer. You can go as one.",
+   "id": "piper_en_GB-alan-medium_4970-29093-0014"
+  },
+  {
+   "file": "ai4.wav",
+   "name": "Piper, Ryan",
+   "ai": true,
+   "source": "Piper text-to-speech, voice Ryan. Made by our team.",
+   "sentence": "A minute is not a very large measure of time and his body needed every fraction of it.",
+   "id": "piper_en_US-ryan-high_1272-141231-0005"
+  }
+ ]
+}

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 REGISTERED_MODEL_NAME = "voiceguard-detector"
-DEFAULT_ALIASES = ("champion", "candidate", "ablation")
+DEFAULT_ALIASES = ("champion", "candidate", "previous", "ablation")
 
 
 def _get_client(tracking_uri: str, client: Any = None):

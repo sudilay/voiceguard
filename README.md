@@ -52,6 +52,7 @@ docker compose up --build
 | Service | URL | Purpose |
 |---|---|---|
 | **Gradio Web Demo** | http://localhost:8000 | Upload or record audio, test `v1` / `v2` / `v3`, or compare all three |
+| **Demo page** | http://localhost:8080 | Guessing game, ready clips, version comparison, live model change; start it with `python services/demo/server.py` (see `services/demo/README.md`) |
 | **Swagger API Docs** | http://localhost:8000/docs | Interactive REST API (`POST /v1/predict`, `GET /v1/models`, `GET /healthz`) |
 | **Grafana Dashboard** | http://localhost:3000/d/voiceguard | Live traffic, latency, drift signals, reviews, approvals (no login needed to view; admin: `admin`/`admin`) |
 | **Prometheus** | http://localhost:9090 | Scrapes all `api` replicas + `exporter:9105` + `alertmanager:9093` |

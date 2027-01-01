@@ -124,3 +124,4 @@ def test_fetch_registry_models_downloads_and_picks_champion(fake_client, tmp_pat
     assert champ == "v2"
     assert (dest / "v2" / "model.joblib").exists()
     assert (dest / "v3" / "config.json").exists()
+    assert (dest / "v1" / "model.joblib").exists()  # the replaced champion stays loaded for comparison

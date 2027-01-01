@@ -40,6 +40,7 @@ experiments/interim/build/
 # small, versioned outputs that the team needs
 !models/**/model.joblib
 !results/interim/**/*.gz
+!services/demo/samples/*.wav
 
 # reports, proposals, presentations & final report bundle (kept locally, excluded from GitHub)
 /mlops_proposal.pdf
