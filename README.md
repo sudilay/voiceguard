@@ -297,9 +297,9 @@ docs/                System architecture, Model Card, component interfaces, arch
 ## Team
 | Member | Main responsibility |
 |---|---|
-| Ayah A M Hussein | Data pipeline (ingestion, validation, splits, DVC, privacy) |
-| Sude Dilay Tunc | Modeling & evaluation (baselines, training, MLflow tracking, fairness) |
-| Oguzhan Celik | Serving & infrastructure (API, Docker, Gradio demo, Nginx scaling, registry promote/rollback, CI/CD) |
-| Furkan Şahin | Monitoring & retraining loop (prediction log, drift signals, alerts, retraining, acceptance rules) |
+| Ayah A M Hussein | Prediction API, multi-version serving, Gradio web demo, latency tests |
+| Sude Dilay Tunc | TTS data, embeddings, AASIST baseline, all experiments, models v1–v3, MLflow tracking |
+| Oguzhan Celik | DVC and MinIO, MLflow registry with promote/rollback, Nginx scaling, shadow/canary, CI/CD, model card |
+| Furkan Şahin | Prediction log, drift monitoring, Prometheus/Grafana, review, retraining, acceptance rules |
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) before pushing.
